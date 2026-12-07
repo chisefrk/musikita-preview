@@ -3,38 +3,40 @@
 @tailwind utilities;
 
 /* ------------------------------------------------------------------
-   Material You-ish tonal palette. Dark is the default; `.light` flips.
+   Musikita v2 — "midnight stage" design system (ui-ux-pro-max):
+   OLED indigo night, Righteous display + Poppins body, play-green accent.
+   Dark is the default; `.light` flips to an indigo-tinted light theme.
    ------------------------------------------------------------------ */
 :root,
 .dark {
-  --bg: #0e0f12;
-  --surface: #17181d;
-  --surface-2: #1f2027;
-  --surface-3: #2a2b34;
-  --on-surface: #e8e5ee;
-  --on-surface-variant: #a9a5b3;
-  --primary: #c9c3ff;
-  --on-primary: #2f2b58;
-  --primary-container: #453f7d;
-  --on-primary-container: #e7e1ff;
-  --accent: #ffd08a;
-  --outline: #45444f;
+  --bg: #0f0f23;
+  --surface: #1b1b30;
+  --surface-2: #23233d;
+  --surface-3: #2e2e4d;
+  --on-surface: #f8fafc;
+  --on-surface-variant: #a5a8c3;
+  --primary: #818cf8;
+  --on-primary: #141432;
+  --primary-container: #312e81;
+  --on-primary-container: #e0e7ff;
+  --accent: #22c55e;
+  --outline: #35355a;
   color-scheme: dark;
 }
 
 .light {
-  --bg: #f6f4fa;
+  --bg: #f4f4fb;
   --surface: #ffffff;
-  --surface-2: #efebf6;
-  --surface-3: #e3deef;
-  --on-surface: #1b1a20;
-  --on-surface-variant: #5f5a6b;
-  --primary: #584fae;
+  --surface-2: #eceaf7;
+  --surface-3: #ddd9f0;
+  --on-surface: #17172b;
+  --on-surface-variant: #5b5e78;
+  --primary: #4338ca;
   --on-primary: #ffffff;
-  --primary-container: #e5deff;
-  --on-primary-container: #1c154d;
-  --accent: #9a6a00;
-  --outline: #cbc6d6;
+  --primary-container: #e0e7ff;
+  --on-primary-container: #1e1b4b;
+  --accent: #16a34a;
+  --outline: #c9c6e3;
   color-scheme: light;
 }
 
@@ -48,15 +50,27 @@
     height: 100%;
   }
   body {
-    @apply bg-bg font-sans text-on antialiased;
+    @apply bg-bg text-on antialiased;
+    font-family: 'Poppins', system-ui, sans-serif;
     overscroll-behavior: none;
   }
   ::selection {
     background: var(--primary-container);
   }
+  button {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
 }
 
 @layer utilities {
+  .font-display {
+    font-family: 'Righteous', 'Poppins', sans-serif;
+    letter-spacing: 0.01em;
+  }
   .no-scrollbar::-webkit-scrollbar {
     display: none;
   }
@@ -64,15 +78,25 @@
     -ms-overflow-style: none;
     scrollbar-width: none;
   }
-  .text-balance {
-    text-wrap: balance;
-  }
   .safe-bottom {
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 }
 
-/* Thin, themed scrollbar for desktop */
+/* The one orchestrated motion: the vinyl spins while a song plays. */
+@keyframes spin-disc {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+.disc-spinning {
+  animation: spin-disc 14s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .disc-spinning {
+    animation: none;
+  }
+}
+
 *::-webkit-scrollbar {
   width: 6px;
   height: 6px;
