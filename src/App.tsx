@@ -212,9 +212,9 @@ export default function App() {
             <h2 className="mb-2 text-lg font-semibold">Pustaka kamu</h2>
             {playlists.map((p) => (
               <button key={p.id} className="flex min-h-[64px] w-full items-center gap-3 rounded-2xl px-3 py-2 text-left transition-colors duration-200 hover:bg-surface-2">
-                <Cover hue={p.hue} title={p.name} size={56} radius={14} />
+                <Cover hue={p.hue} title={p.title} size={56} radius={14} />
                 <span className="flex-1">
-                  <span className="block text-[15px] font-medium">{p.name}</span>
+                  <span className="block text-[15px] font-medium">{p.title}</span>
                   <span className="block text-[13px] text-on-variant">{p.desc} · {p.count} lagu</span>
                 </span>
                 <Icon name="chevron" size={20} className="-rotate-90 text-on-variant" />
