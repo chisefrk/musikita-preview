@@ -7,8 +7,10 @@ export default {
       colors: {
         bg: 'var(--bg)',
         surface: 'var(--surface)',
+        'surface-low': 'var(--surface-low)',
         'surface-2': 'var(--surface-2)',
         'surface-3': 'var(--surface-3)',
+        'sec-container': 'var(--secondary-container)',
         on: 'var(--on-surface)',
         'on-variant': 'var(--on-surface-variant)',
         primary: 'var(--primary)',

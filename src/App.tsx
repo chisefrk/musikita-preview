@@ -132,8 +132,7 @@ export default function App() {
         {tab === 'home' && (
           <div className="space-y-7">
             <section>
-              <h2 className="text-[19px] font-semibold leading-snug">Selamat sore, Chise.</h2>
-              <p className="mt-1 text-sm leading-relaxed text-on-variant">Ini kerangka Musikita versi kedua — data contoh, belum ada musik beneran.</p>
+              <h2 className="text-[24px] font-semibold leading-snug">Selamat sore, Chise.</h2>
             </section>
             <section>
               <h3 className="mb-3 font-semibold">Putar lagi</h3>
@@ -142,9 +141,9 @@ export default function App() {
                   <button
                     key={t.id}
                     onClick={() => play(t)}
-                    className="flex min-h-[56px] items-center gap-2.5 rounded-2xl bg-surface p-2 text-left transition-colors duration-200 hover:bg-surface-2"
+                    className="flex min-h-[56px] items-center gap-2.5 rounded-xl bg-surface-low p-2 text-left transition-colors duration-200 hover:bg-surface-2"
                   >
-                    <Cover hue={t.hue} title={t.title} size={40} radius={10} />
+                    <Cover hue={t.hue} title={t.title} size={40} radius={12} />
                     <span className="min-w-0">
                       <span className="block truncate text-[13px] font-medium leading-tight">{t.title}</span>
                       <span className="block truncate text-[12px] text-on-variant">{t.artist}</span>
@@ -158,7 +157,7 @@ export default function App() {
               <div className="no-scrollbar -mx-5 flex gap-4 overflow-x-auto px-5">
                 {albums.map((a) => (
                   <div key={a.id} className="w-[132px] shrink-0">
-                    <Cover hue={a.hue} title={a.title} size={132} radius={20} />
+                    <Cover hue={a.hue} title={a.title} size={132} radius={16} />
                     <p className="mt-2 truncate text-sm font-medium">{a.title}</p>
                     <p className="truncate text-[13px] text-on-variant">{a.artist} · {a.year}</p>
                   </div>
@@ -244,6 +243,7 @@ export default function App() {
                 <li><span className="font-medium text-on">DJ konteks</span> — playlist dari mood dan aktivitas, alasannya kelihatan.</li>
               </ul>
               <p className="mt-4 text-[13px] leading-relaxed text-on-variant">Hasil brainstorm para bot di Discord. Dibangun setelah base ini disetujui.</p>
+              <p className="mt-2 text-[13px] leading-relaxed text-on-variant">Catatan: preview ini kerangka aplikasi — semua data contoh, belum ada musik beneran.</p>
             </div>
           </div>
         )}
@@ -251,7 +251,7 @@ export default function App() {
 
       {!playerOpen && (
         <div className="fixed inset-x-0 bottom-[72px] mx-auto w-full max-w-[430px] px-3">
-          <div className="overflow-hidden rounded-3xl bg-surface-3 shadow-xl">
+          <div className="overflow-hidden rounded-3xl bg-sec-container shadow-xl">
             <button onClick={() => setPlayerOpen(true)} className="flex min-h-[60px] w-full items-center gap-3 px-3 py-2.5 text-left" aria-label="Buka pemutar">
               <Cover hue={current.hue} title={current.title} size={44} radius={10} />
               <span className="min-w-0 flex-1">
