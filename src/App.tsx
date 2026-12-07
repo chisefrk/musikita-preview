@@ -262,9 +262,9 @@ export default function App() {
                 role="button"
                 aria-label={playing ? 'Jeda' : 'Putar'}
                 onClick={(e) => { e.stopPropagation(); setPlaying(!playing); }}
-                className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--accent)] text-[#0f172a]"
+                className="flex h-12 w-12 items-center justify-center rounded-full bg-[var(--accent)] text-[#0f172a]"
               >
-                <Icon name={playing ? 'pause' : 'play'} size={20} />
+                <Icon name={playing ? 'pause' : 'play'} size={21} />
               </span>
             </button>
             <div className="h-[3px] bg-black/25">
@@ -306,7 +306,7 @@ export default function App() {
             <button
               onClick={() => setLiked({ ...liked, [current.id]: !liked[current.id] })}
               aria-label={liked[current.id] ? 'Batal sukai' : 'Sukai'}
-              className={`flex h-11 w-11 shrink-0 items-center justify-center transition-colors duration-200 ${liked[current.id] ? 'text-accent' : 'text-on-variant'}`}
+              className={`flex h-12 w-12 shrink-0 items-center justify-center transition-colors duration-200 ${liked[current.id] ? 'text-accent' : 'text-on-variant'}`}
             >
               <Icon name="heart" size={24} />
             </button>
