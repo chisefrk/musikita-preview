@@ -96,7 +96,10 @@
   animation: spin-disc 14s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  .disc-spinning {
+  .disc-spinning,
+  .animate-eq-1,
+  .animate-eq-2,
+  .animate-eq-3 {
     animation: none;
   }
 }
