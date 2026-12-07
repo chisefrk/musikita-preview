@@ -1,0 +1,86 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ------------------------------------------------------------------
+   Material You-ish tonal palette. Dark is the default; `.light` flips.
+   ------------------------------------------------------------------ */
+:root,
+.dark {
+  --bg: #0e0f12;
+  --surface: #17181d;
+  --surface-2: #1f2027;
+  --surface-3: #2a2b34;
+  --on-surface: #e8e5ee;
+  --on-surface-variant: #a9a5b3;
+  --primary: #c9c3ff;
+  --on-primary: #2f2b58;
+  --primary-container: #453f7d;
+  --on-primary-container: #e7e1ff;
+  --accent: #ffd08a;
+  --outline: #45444f;
+  color-scheme: dark;
+}
+
+.light {
+  --bg: #f6f4fa;
+  --surface: #ffffff;
+  --surface-2: #efebf6;
+  --surface-3: #e3deef;
+  --on-surface: #1b1a20;
+  --on-surface-variant: #5f5a6b;
+  --primary: #584fae;
+  --on-primary: #ffffff;
+  --primary-container: #e5deff;
+  --on-primary-container: #1c154d;
+  --accent: #9a6a00;
+  --outline: #cbc6d6;
+  color-scheme: light;
+}
+
+@layer base {
+  * {
+    -webkit-tap-highlight-color: transparent;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-bg font-sans text-on antialiased;
+    overscroll-behavior: none;
+  }
+  ::selection {
+    background: var(--primary-container);
+  }
+}
+
+@layer utilities {
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  .text-balance {
+    text-wrap: balance;
+  }
+  .safe-bottom {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}
+
+/* Thin, themed scrollbar for desktop */
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--surface-3);
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
