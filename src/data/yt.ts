@@ -225,9 +225,11 @@ export interface DirectResult {
      kegagalan tidak diam-diam (mis. LOGIN_REQUIRED, HTTP 403). */
   reason: string
   mime?: string
+  ua?: string
 }
 
 const directMimeCache = new Map<string, string>()
+const directUaCache = new Map<string, string>()
 
 function base64ToBytes(b64: string): Uint8Array {
   const bin = atob(b64)
@@ -296,10 +298,10 @@ const PLAYER_CLIENTS = [
   { name: 'ANDROID', ua: 'com.google.android.youtube/19.47.53 (Linux; U; Android 14) gzip', client: { clientName: 'ANDROID', clientVersion: '19.47.53', osName: 'Android', osVersion: '14', androidSdkVersion: 34 } },
 ]
 
-export async function resolveDirectStream(videoId: string): Promise<DirectResult> {
+export async function resolveDirectStream(videoId: string, force = false): Promise<DirectResult> {
   if (!Capacitor.isNativePlatform()) return { url: null, reason: 'web' }
   const hit = directCache.get(videoId)
-  if (hit && hit.expires > Date.now()) return { url: hit.url, reason: 'cache', mime: directMimeCache.get(videoId) }
+  if (!force && hit && hit.expires > Date.now()) return { url: hit.url, reason: 'cache', mime: directMimeCache.get(videoId), ua: directUaCache.get(videoId) }
   let lastReason = 'jaringan'
   for (let round = 0; round < 2; round++) {
     const vd = await getVisitorData(round > 0).catch(() => '')
@@ -332,7 +334,8 @@ export async function resolveDirectStream(videoId: string): Promise<DirectResult
         directCache.set(videoId, { url: formats[0].url, expires: Date.now() + ttl * 1000 })
         const mime = ((formats[0].mimeType as string).split(';')[0] || 'audio/mp4').trim()
         directMimeCache.set(videoId, mime)
-        return { url: formats[0].url as string, reason: 'OK', mime }
+        directUaCache.set(videoId, pc.ua)
+        return { url: formats[0].url as string, reason: 'OK', mime, ua: pc.ua }
       } catch {
         lastReason = 'jaringan'
       }

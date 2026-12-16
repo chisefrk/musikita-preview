@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { albums, albumTracks, coverGradient, lyrics, lyricsByTrack, tracks, type Track } from './data/dummy';
 import { GenerativeEngine } from './audio/engine';
 import { CATEGORIES, CATEGORY_QUERIES, FOR_YOU_QUERY, IS_NATIVE, fetchAudioBlob, fetchNativeAudioBlob, prefetchNextTrack, resolveDirectStream, upgradeThumb, ytSearch } from './data/yt';
+import { NativePlayer } from './player/native';
 
 const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
 
@@ -278,6 +279,8 @@ export default function App() {
   const [playNotice, setPlayNotice] = useState('');
   const failCountRef = useRef(0);
   const unlockedRef = useRef(false);
+  const currentRef = useRef(current);
+  currentRef.current = current;
   const blobTriedRef = useRef(false);
   const watchdogRef = useRef<number | undefined>(undefined);
   const [, setStreamFallback] = useState(false);
@@ -324,12 +327,16 @@ export default function App() {
   }, [theme]);
 
   const pausePlayback = () => {
-    if (modeRef.current === 'stream') audioRef.current?.pause();
-    else getEngine().pause();
+    if (modeRef.current === 'stream') {
+      if (IS_NATIVE) void NativePlayer.pause().catch(() => {});
+      else audioRef.current?.pause();
+    } else getEngine().pause();
   };
   const resumePlayback = () => {
-    if (modeRef.current === 'stream') void audioRef.current?.play().catch(() => { /* ditangani onError */ });
-    else void getEngine().play();
+    if (modeRef.current === 'stream') {
+      if (IS_NATIVE) void NativePlayer.play().catch(() => {});
+      else void audioRef.current?.play().catch(() => { /* ditangani onError */ });
+    } else void getEngine().play();
   };
 
   const startTrack = (t: Track) => {
@@ -350,13 +357,41 @@ export default function App() {
       return next;
     });
     const audio = audioRef.current;
-    if (t.videoId && !demoMode && audio) {
+    if (t.videoId && !demoMode && (audio || IS_NATIVE)) {
       modeRef.current = 'stream';
       getEngine().pause();
       const seq = ++loadSeqRef.current;
       setStreamLoading(1);
       directRef.current = false;
       blobTriedRef.current = false;
+      /* Native: ExoPlayer memutar URL googlevideo langsung (streaming
+         progresif + UA benar + notifikasi) — jalur Metrolist. */
+      if (IS_NATIVE) {
+        const prefetchNextNative = () => {
+          const list = queueRef.current;
+          const idx = list.findIndex((x) => x.id === t.id);
+          const next = list.length ? list[(idx + 1) % list.length] : undefined;
+          if (next?.videoId && next.id !== t.id) prefetchNextTrack(next.videoId);
+        };
+        void resolveDirectStream(t.videoId!)
+          .then(async ({ url: direct, reason, ua }) => {
+            if (loadSeqRef.current !== seq) return;
+            if (!direct) { setDirectReason(reason); setStreamLoading(0); skipAfterFailure(reason); return; }
+            directRef.current = true;
+            setPlaySource('direct');
+            try {
+              await NativePlayer.load({ url: direct, ua: ua || '', title: t.title, artist: t.artist, artwork: t.thumb ? upgradeThumb(t.thumb) : '' });
+              if (loadSeqRef.current !== seq) return;
+              if (!playingRef.current) void NativePlayer.pause().catch(() => {});
+              prefetchNextNative();
+            } catch {
+              if (loadSeqRef.current === seq) { setStreamLoading(0); skipAfterFailure('player native gagal'); }
+            }
+          })
+          .catch(() => { if (loadSeqRef.current === seq) { setStreamLoading(0); skipAfterFailure('jaringan'); } });
+        return;
+      }
+      if (!audio) return;
       /* Unlock elemen audio di dalam gesture klik: WebView Android menolak
          play() yang dipanggil setelah await resolve (kehilangan konteks
          gesture) — priming dengan WAV senyap membuat play berikutnya lolos. */
@@ -535,7 +570,9 @@ export default function App() {
 
   const seekTo = (sec: number) => {
     setPos(sec);
-    if (modeRef.current === 'stream' && audioRef.current) {
+    if (modeRef.current === 'stream' && IS_NATIVE) {
+      void NativePlayer.seekTo({ ms: Math.round(sec * 1000) }).catch(() => {});
+    } else if (modeRef.current === 'stream' && audioRef.current) {
       try { audioRef.current.currentTime = sec; } catch { /* abaikan */ }
     } else {
       getEngine().seek(sec);
@@ -606,6 +643,50 @@ export default function App() {
 
   useEffect(() => {
     getEngine().onEnded = () => stepRef.current(1, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /* Event ExoPlayer native: posisi, status, selesai, error. */
+  useEffect(() => {
+    if (!IS_NATIVE) return;
+    let alive = true;
+    const handles: { remove: () => Promise<void> }[] = [];
+    void (async () => {
+      handles.push(await NativePlayer.addListener('position', (e) => {
+        if (!alive || modeRef.current !== 'stream') return;
+        setPos(e.posMs / 1000);
+        if (e.durMs > 0) setDuration(e.durMs / 1000);
+        if (!e.buffering) setStreamLoading(0);
+      }));
+      handles.push(await NativePlayer.addListener('state', (e) => {
+        if (!alive || modeRef.current !== 'stream') return;
+        if (e.isPlaying) { failCountRef.current = 0; setPlayNotice(''); setStreamLoading(0); }
+        setPlaying(e.isPlaying);
+        playingRef.current = e.isPlaying;
+      }));
+      handles.push(await NativePlayer.addListener('ended', () => {
+        if (alive && modeRef.current === 'stream') stepRef.current(1, true);
+      }));
+      handles.push(await NativePlayer.addListener('error', (e) => {
+        if (!alive || modeRef.current !== 'stream') return;
+        const t = currentRef.current;
+        if (!blobTriedRef.current && t?.videoId) {
+          /* URL mungkin kedaluwarsa/ditolak: resolve ulang segar sekali. */
+          blobTriedRef.current = true;
+          const seq = ++loadSeqRef.current;
+          void resolveDirectStream(t.videoId, true).then(async ({ url, ua }) => {
+            if (loadSeqRef.current !== seq) return;
+            if (!url) { skipAfterFailure(e.message || 'stream error'); return; }
+            try {
+              await NativePlayer.load({ url, ua: ua || '', title: t.title, artist: t.artist, artwork: t.thumb ? upgradeThumb(t.thumb) : '' });
+            } catch { skipAfterFailure(e.message || 'stream error'); }
+          }).catch(() => skipAfterFailure(e.message || 'stream error'));
+          return;
+        }
+        skipAfterFailure(e.message || 'stream error');
+      }));
+    })();
+    return () => { alive = false; handles.forEach((h) => void h.remove().catch(() => {})); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
