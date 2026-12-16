@@ -586,6 +586,23 @@ export default function App() {
     return () => { cancelled = true; };
   }, [homeGenre]);
 
+  /* Mode demo tidak boleh lengket: coba hubungi server lagi tiap 12 detik
+     (server bisa saja sedang restart sesaat saat app dibuka). */
+  const retryBackend = async () => {
+    try {
+      const list = await ytSearch(CATEGORY_QUERIES['Semua'], 'Pop');
+      homeCacheRef.current['Semua'] = list;
+      setHomeData((m) => ({ ...m, Semua: list }));
+      setDemoMode(false);
+    } catch { /* tetap demo, dicoba lagi nanti */ }
+  };
+  useEffect(() => {
+    if (!demoMode) return;
+    const id = window.setInterval(() => { void retryBackend(); }, 12000);
+    return () => window.clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [demoMode]);
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -779,9 +796,9 @@ export default function App() {
 
           <main className="no-scrollbar flex-1 overflow-y-auto px-5 pb-44 pt-2">
             {demoMode && (
-              <p className="mb-4 rounded-2xl bg-surface-2 px-4 py-2.5 text-center text-[12.5px] text-on-variant" role="status">
-                Mode demo — server tidak terjangkau
-              </p>
+              <button onClick={() => void retryBackend()} className="mb-4 w-full rounded-2xl bg-surface-2 px-4 py-2.5 text-center text-[12.5px] text-on-variant" role="status">
+                Mode demo — server tidak terjangkau · ketuk untuk coba lagi
+              </button>
             )}
             {tab === 'home' && (
               <div className="space-y-7">
@@ -1183,7 +1200,7 @@ export default function App() {
             </button>
           </div>
 
-          <p className="mt-3 text-center text-[10px] tracking-wide text-neutral-600">Musikita preview · v12</p>
+          <p className="mt-3 text-center text-[10px] tracking-wide text-neutral-600">Musikita preview · v13</p>
           {streamLoading > 0 && <p className="mt-1 text-center text-[11px] text-neutral-400" role="status">memuat lagu asli… {streamLoading}%</p>}
           {playSource === 'direct' && <p className="mt-1 text-center text-[11px] text-[var(--accent)]" role="status">● streaming langsung dari YouTube (cara Metrolist)</p>}
           {playSource === 'server' && <p className="mt-1 text-center text-[11px] text-neutral-400" role="status">● via server{directReason && directReason !== 'web' ? ` · langsung gagal: ${directReason}` : ''}</p>}
