@@ -34,6 +34,7 @@ const paths: Record<string, string> = {
   plus: 'M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z',
   repeat: 'M17 2.5 21 6.5l-4 4V7H8a3 3 0 0 0-3 3v1H3v-1a5 5 0 0 1 5-5h9zm-10 19-4-4 4-4v3.5h9a3 3 0 0 0 3-3V13h2v1a5 5 0 0 1-5 5H7z',
   queue: 'M4 6h13v2H4zM4 11h13v2H4zM4 16h8v2H4zM16 15l6 3.5-6 3.5z',
+  retry: 'M17.65 6.35A7.95 7.95 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4z',
 };
 
 function Icon({ name, size = 22, className = '' }: { name: string; size?: number; className?: string }) {
@@ -66,22 +67,50 @@ function Artwork({ hue, title, size, radius = 16, big = false }: { hue: number; 
   );
 }
 
-/* Real artwork when the track has a thumbnail; gradient-initial fallback on error. */
+/* Real artwork when the track has a thumbnail; gradient-initial fallback.
+   v21 cover/title sync fix: the <img> is keyed by its own URL and stays
+   invisible until THAT url has loaded — until then the current track's
+   gradient+initial shows underneath, so a track change can never paint
+   the previous track's cover under the new title. Load/error state is
+   compared against the current src, so a late result from the previous
+   track is ignored instead of leaking into the new track. */
 function TrackArt({ t, size = 48, radius = 12, big = false }: { t: Track; size?: number; radius?: number; big?: boolean }) {
-  const [err, setErr] = useState(false);
-  if (t.thumb && !err) {
-    return (
-      <img
-        src={big ? upgradeThumb(t.thumb) : t.thumb}
-        alt=""
-        loading="lazy"
-        onError={() => setErr(true)}
-        className="shrink-0 object-cover shadow-2xl"
-        style={{ width: `min(${size}px, 100%)`, aspectRatio: '1', borderRadius: radius }}
-      />
-    );
-  }
-  return <Artwork hue={t.hue} title={t.title} size={size} radius={radius} big={big} />;
+  const src = t.thumb ? (big ? upgradeThumb(t.thumb) : t.thumb) : '';
+  const [loadedSrc, setLoadedSrc] = useState('');
+  const [errSrc, setErrSrc] = useState('');
+  const showImg = src !== '' && errSrc !== src;
+  return (
+    <span
+      className="relative block shrink-0 overflow-hidden shadow-2xl"
+      style={{ width: `min(${size}px, 100%)`, aspectRatio: '1', borderRadius: radius }}
+      aria-hidden
+    >
+      <Artwork hue={t.hue} title={t.title} size={size} radius={radius} big={big} />
+      {showImg && (
+        <img
+          key={src}
+          src={src}
+          alt=""
+          loading="lazy"
+          onLoad={() => setLoadedSrc(src)}
+          onError={() => setErrSrc(src)}
+          className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-200 ${loadedSrc === src ? 'opacity-100' : 'opacity-0'}`}
+        />
+      )}
+    </span>
+  );
+}
+
+/* Thin indeterminate ring around the play button while buffering (v21).
+   Replaces the old "memuat lagu asli… %" text — no percentage, no label
+   duplicating what the visual already shows. */
+function BufferRing() {
+  return (
+    <svg className="buffer-ring pointer-events-none absolute left-1/2 top-1/2 h-11 w-11 -translate-x-1/2 -translate-y-1/2" viewBox="0 0 44 44" aria-hidden="true">
+      <circle cx="22" cy="22" r="20" fill="none" stroke="rgba(255,255,255,0.14)" strokeWidth="2.5" />
+      <circle cx="22" cy="22" r="20" fill="none" stroke="var(--accent)" strokeWidth="2.5" strokeLinecap="round" strokeDasharray="34 92" />
+    </svg>
+  );
 }
 
 function SkeletonRow() {
@@ -127,12 +156,12 @@ function SeekBar({ value, max, onSeek }: { value: number; max: number; onSeek: (
       onPointerMove={(e) => { if (dragging) seekFromClientX(e.clientX); }}
       onPointerUp={() => setDragging(false)}
       onPointerCancel={() => setDragging(false)}
-      className="group relative flex h-6 cursor-pointer touch-none items-center"
+      className="group relative flex h-11 cursor-pointer touch-none items-center"
     >
       <div className="relative h-[3px] w-full rounded-full bg-white/15">
         <div className="absolute inset-y-0 left-0 rounded-full bg-white/85" style={{ width: `${pct}%` }} />
         <div
-          className={`clay-ball absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full transition-transform ${dragging ? 'scale-125' : 'group-hover:scale-110'}`}
+          className={`clay-ball absolute top-1/2 h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full transition-transform ${dragging ? 'scale-125' : 'group-hover:scale-110'}`}
           style={{ left: `${pct}%` }}
         />
       </div>
@@ -141,14 +170,16 @@ function SeekBar({ value, max, onSeek }: { value: number; max: number; onSeek: (
 }
 
 /* The iPod-style circular control wheel from the reference. */
-function ClickWheel({ playing, shuffle, onToggle, onNext, onPrev, onShuffle }: {
-  playing: boolean; shuffle: boolean;
+function ClickWheel({ playing, shuffle, buffering, onToggle, onNext, onPrev, onShuffle }: {
+  playing: boolean; shuffle: boolean; buffering: boolean;
   onToggle: () => void; onNext: () => void; onPrev: () => void; onShuffle: () => void;
 }) {
   /* Buttons are sized as a fraction of the wheel (not fixed px) so the
      geometry holds at every wheel diameter: each button circle stays
-     fully inside the wheel with a clear gap to the center hole. */
-  const btn = 'absolute flex aspect-square w-[21%] items-center justify-center rounded-full text-neutral-200 transition-all duration-150 active:scale-90';
+     fully inside the wheel with a clear gap to the center hole. The
+     44px minimums keep every touch target ≥44px even on short screens
+     where the wheel shrinks; glyphs are ~28px (v21). */
+  const btn = 'absolute flex aspect-square min-h-[44px] w-[21%] min-w-[44px] items-center justify-center rounded-full text-neutral-200 transition-all duration-150 active:scale-90';
   return (
     <div className="clay relative aspect-square w-[min(236px,62vw,27dvh)] rounded-full" data-wheel>
       {/* center hole */}
@@ -173,13 +204,14 @@ function ClickWheel({ playing, shuffle, onToggle, onNext, onPrev, onShuffle }: {
         <span className={`mt-[3%] aspect-square w-[14%] rounded-full ${shuffle ? 'bg-[var(--accent)]' : 'bg-transparent'}`} />
       </button>
       <button onClick={onPrev} aria-label="Sebelumnya" className={`${btn} left-[6%] top-1/2 -translate-y-1/2`}>
-        <Icon name="prev" size={24} />
+        <Icon name="prev" size={28} />
       </button>
       <button onClick={onNext} aria-label="Berikutnya" className={`${btn} right-[6%] top-1/2 -translate-y-1/2`}>
-        <Icon name="next" size={24} />
+        <Icon name="next" size={28} />
       </button>
       <button onClick={onToggle} aria-label={playing ? 'Jeda' : 'Putar'} className={`${btn} bottom-[6%] left-1/2 -translate-x-1/2`}>
-        <Icon name={playing ? 'pause' : 'play'} size={27} />
+        <Icon name={playing ? 'pause' : 'play'} size={28} />
+        {buffering && <BufferRing />}
       </button>
     </div>
   );
@@ -217,7 +249,7 @@ function TrackRow({ t, active, liked = false, onPlay }: { t: Track; active: bool
       onClick={() => onPlay(t)}
       className={`flex min-h-[60px] w-full items-center gap-3 rounded-[20px] px-3 py-2 text-left transition-all duration-200 active:scale-[0.99] ${active ? 'clay-inset' : 'clay-soft'}`}
     >
-      <TrackArt t={t} />
+      <TrackArt key={t.id} t={t} />
       <span className="min-w-0 flex-1">
         <span className={`block truncate text-[15px] font-medium ${active ? 'text-primary' : 'text-on'}`}>{t.title}</span>
         <span className="block truncate text-[13px] text-on-variant">{t.artist}{t.duration ? ` · ${t.duration}` : ''}</span>
@@ -293,7 +325,8 @@ export default function App() {
   const [, setStreamFallback] = useState(false);
   const [, setPlaySource] = useState<'direct' | 'server' | 'demo' | null>(null);
   const [directReason, setDirectReason] = useState('');
-  const [streamLoading, setStreamLoading] = useState(0); // 0 = tidak memuat, 1-100 = persen unduh lagu
+  const [streamLoading, setStreamLoading] = useState(0); // 0 = tidak memuat, >0 = sedang memuat (angka persen tidak lagi ditampilkan, v21)
+  const [streamBuffering, setStreamBuffering] = useState(false); // buffering di tengah lagu (event player/elemen audio) → ring
   const loadSeqRef = useRef(0);
   const [homeData, setHomeData] = useState<Record<string, Track[]>>({});
   const [homeLoading, setHomeLoading] = useState(true);
@@ -372,6 +405,7 @@ export default function App() {
       getEngine().pause();
       const seq = ++loadSeqRef.current;
       setStreamLoading(1);
+      setStreamBuffering(false);
       directRef.current = false;
       blobTriedRef.current = false;
       nativeProgressRef.current = false;
@@ -521,6 +555,8 @@ export default function App() {
       failCountRef.current = 0;
       setPlaying(false);
       playingRef.current = false;
+      setStreamLoading(0);
+      setStreamBuffering(false);
       setPlayNotice(`Beberapa lagu gagal diputar (${reason}). Cek koneksi lalu coba lagi.`);
       return;
     }
@@ -564,6 +600,15 @@ export default function App() {
     loadedIdRef.current = current.id;
     getEngine().load(current, playing);
     if (playing) setPlaying(true);
+  };
+
+  /* v21: tombol coba-lagi setelah kegagalan berhenti (ikon retry + pesan
+     singkat menggantikan teks persen lama). Memutar ulang lagu saat ini
+     dari awal lewat jalur startTrack yang sama. */
+  const retryCurrent = () => {
+    failCountRef.current = 0;
+    setPlayNotice('');
+    startTrack(current);
   };
 
   const shuffledIds = (list: Track[], firstId: string) => {
@@ -695,11 +740,12 @@ export default function App() {
         if (e.posMs > 0) { nativeProgressRef.current = true; window.clearTimeout(nativeWatchdogRef.current); }
         setPos(e.posMs / 1000);
         if (e.durMs > 0) setDuration(e.durMs / 1000);
+        setStreamBuffering(!!e.buffering);
         if (!e.buffering) setStreamLoading(0);
       }));
       handles.push(await NativePlayer.addListener('state', (e) => {
         if (!alive || modeRef.current !== 'stream' || nativeFallbackRef.current) return;
-        if (e.isPlaying) { nativeProgressRef.current = true; window.clearTimeout(nativeWatchdogRef.current); failCountRef.current = 0; setPlayNotice(''); setStreamLoading(0); }
+        if (e.isPlaying) { nativeProgressRef.current = true; window.clearTimeout(nativeWatchdogRef.current); failCountRef.current = 0; setPlayNotice(''); setStreamLoading(0); setStreamBuffering(false); }
         setPlaying(e.isPlaying);
         playingRef.current = e.isPlaying;
       }));
@@ -859,6 +905,14 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current, playing]);
 
+  /* v21: unduh sampul lagu berikutnya di muka supaya pergantian lagu
+     tidak menunggu jaringan (murni UI, tidak menyentuh jalur putar). */
+  useEffect(() => {
+    const i = queue.findIndex((t) => t.id === current.id);
+    const next = i >= 0 && queue.length > 1 ? queue[(i + 1) % queue.length] : undefined;
+    if (next?.thumb) { const im = new Image(); im.src = upgradeThumb(next.thumb); }
+  }, [current.id, queue]);
+
   const trackLyrics = lyricsByTrack[current.id] ?? lyrics;
   const activeLyric = Math.min(trackLyrics.length - 1, Math.floor((pos / Math.max(1, duration || current.seconds)) * trackLyrics.length));
   const demoResults = useMemo(
@@ -866,7 +920,8 @@ export default function App() {
     [query],
   );
   const results = demoMode ? demoResults : searchResults;
-  const progress = Math.min(100, (pos / Math.max(1, duration || current.seconds)) * 100);
+  /* Ring buffering tampil saat lagu sedang dimuat atau buffering ulang. */
+  const buffering = streamLoading > 0 || streamBuffering;
   const forYouTracks = demoMode ? homeTracks : forYou;
   /* Koleksi Baru: album unik dari hasil kategori aktif (atau dummy di mode demo). */
   const collections = useMemo(() => {
@@ -916,7 +971,7 @@ export default function App() {
       <div className="clay-soft overflow-hidden rounded-[22px]">
         <div className="flex min-h-[58px] w-full items-center gap-3 px-3 py-2">
           <button onClick={openPlayer} className="flex min-w-0 flex-1 items-center gap-3 text-left" aria-label="Buka pemutar">
-            <TrackArt t={current} size={42} radius={9} />
+            <TrackArt key={current.id} t={current} size={42} radius={9} />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-medium text-on">{current.title}</span>
               <span className="block truncate text-[12px] text-on-variant">{current.artist}</span>
@@ -929,13 +984,26 @@ export default function App() {
           >
             <Icon name="heart" size={20} />
           </button>
-          <button
-            onClick={togglePlay}
-            aria-label={playing ? 'Jeda' : 'Putar'}
-            className="flex h-11 w-11 shrink-0 items-center justify-center text-on transition-transform active:scale-90"
-          >
-            <Icon name={playing ? 'pause' : 'play'} size={24} />
-          </button>
+          {playNotice && !playing ? (
+            <button
+              onClick={retryCurrent}
+              aria-label="Coba lagi"
+              className="flex h-11 w-11 shrink-0 items-center justify-center text-on transition-transform active:scale-90"
+            >
+              <Icon name="retry" size={22} />
+            </button>
+          ) : (
+            <span className="relative shrink-0">
+              <button
+                onClick={togglePlay}
+                aria-label={playing ? 'Jeda' : 'Putar'}
+                className="flex h-11 w-11 items-center justify-center text-on transition-transform active:scale-90"
+              >
+                <Icon name={playing ? 'pause' : 'play'} size={24} />
+              </button>
+              {buffering && <BufferRing />}
+            </span>
+          )}
         </div>
       </div>
     </div>
@@ -949,7 +1017,8 @@ export default function App() {
         onTimeUpdate={(e) => { if (modeRef.current === 'stream') setPos(e.currentTarget.currentTime); }}
         onLoadedMetadata={(e) => { if (modeRef.current === 'stream' && Number.isFinite(e.currentTarget.duration)) setDuration(e.currentTarget.duration); }}
         onEnded={() => { if (modeRef.current === 'stream') stepRef.current(1, true); }}
-        onPlaying={() => { failCountRef.current = 0; setPlayNotice(''); }}
+        onWaiting={() => { if (modeRef.current === 'stream') setStreamBuffering(true); }}
+        onPlaying={() => { failCountRef.current = 0; setPlayNotice(''); setStreamBuffering(false); }}
         onError={onStreamError}
       />
       {/* ---------- TABS SHELL ---------- */}
@@ -993,7 +1062,14 @@ export default function App() {
               </button>
             )}
             {playNotice && (
-              <p className="mb-4 rounded-2xl bg-surface-2 px-4 py-2.5 text-center text-[12.5px] text-on-variant" role="status">{playNotice}</p>
+              <div className="mb-4 flex items-center justify-center gap-1 rounded-2xl bg-surface-2 px-4 py-1.5" role="status">
+                <p className="text-center text-[12.5px] text-on-variant">{playNotice}</p>
+                {!playing && (
+                  <button onClick={retryCurrent} aria-label="Coba lagi" className="flex h-11 w-11 shrink-0 items-center justify-center text-on transition-transform active:scale-90">
+                    <Icon name="retry" size={20} />
+                  </button>
+                )}
+              </div>
             )}
             {tab === 'home' && (
               <div className="space-y-7">
@@ -1249,7 +1325,7 @@ export default function App() {
                       <button
                         onClick={(e) => { e.stopPropagation(); setMenu(menu?.kind === 'track' && menu.id === t.id ? null : { kind: 'track', id: t.id }); }}
                         aria-label={`Menu ${t.title}`}
-                        className="flex h-11 w-9 shrink-0 items-center justify-center text-neutral-400 transition-transform active:scale-90"
+                        className="flex h-11 w-11 shrink-0 items-center justify-center text-neutral-400 transition-transform active:scale-90"
                       >
                         <Icon name="dotsV" size={17} />
                       </button>
@@ -1272,7 +1348,7 @@ export default function App() {
             <div className="clay-soft overflow-hidden rounded-[22px]">
               <div className="flex min-h-[58px] w-full items-center gap-3 px-3 py-2">
                 <button onClick={openPlayer} className="flex min-w-0 flex-1 items-center gap-3 text-left" aria-label="Buka pemutar">
-                  <TrackArt t={current} size={42} radius={9} />
+                  <TrackArt key={current.id} t={current} size={42} radius={9} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium text-on">{current.title}</span>
                     <span className="block truncate text-[12px] text-on-variant">{current.artist}</span>
@@ -1281,12 +1357,18 @@ export default function App() {
                 <button onClick={() => toggleLike(current)} aria-label={liked[current.id] ? 'Batal sukai' : 'Sukai'} className={`flex h-11 w-11 shrink-0 items-center justify-center ${liked[current.id] ? 'text-[var(--accent)]' : 'text-neutral-300'}`}>
                   <Icon name="heart" size={20} />
                 </button>
-                <button onClick={togglePlay} aria-label={playing ? 'Jeda' : 'Putar'} className="flex h-11 w-11 shrink-0 items-center justify-center text-on transition-transform active:scale-90">
-                  <Icon name={playing ? 'pause' : 'play'} size={24} />
-                </button>
-              </div>
-              <div className="h-[2px] bg-white/10">
-                <div className="h-full bg-white/80 transition-[width] duration-300" style={{ width: `${progress}%` }} />
+                {playNotice && !playing ? (
+                  <button onClick={retryCurrent} aria-label="Coba lagi" className="flex h-11 w-11 shrink-0 items-center justify-center text-on transition-transform active:scale-90">
+                    <Icon name="retry" size={22} />
+                  </button>
+                ) : (
+                  <span className="relative shrink-0">
+                    <button onClick={togglePlay} aria-label={playing ? 'Jeda' : 'Putar'} className="flex h-11 w-11 items-center justify-center text-on transition-transform active:scale-90">
+                      <Icon name={playing ? 'pause' : 'play'} size={24} />
+                    </button>
+                    {buffering && <BufferRing />}
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -1315,7 +1397,7 @@ export default function App() {
 
           <div className="mt-3 flex justify-center">
             <div className="clay-soft w-[min(232px,62vw,26dvh)] rounded-[26px] p-2">
-              <TrackArt t={current} size={216} radius={20} big />
+              <TrackArt key={current.id} t={current} size={216} radius={20} big />
             </div>
           </div>
 
@@ -1336,6 +1418,7 @@ export default function App() {
             <ClickWheel
               playing={playing}
               shuffle={shuffle}
+              buffering={buffering}
               onToggle={togglePlay}
               onNext={() => step(1)}
               onPrev={() => step(-1)}
@@ -1383,7 +1466,15 @@ export default function App() {
             </button>
           </div>
 
-          {streamLoading > 0 && <p className="mt-1 text-center text-[11px] text-neutral-400" role="status">memuat lagu asli… {streamLoading}%</p>}
+          <span className="sr-only" role="status">{buffering ? 'Memuat lagu' : ''}</span>
+          {playNotice && !playing && (
+            <div className="mt-2 flex items-center justify-center gap-1" role="status">
+              <p className="text-center text-[12px] text-neutral-400">{playNotice}</p>
+              <button onClick={retryCurrent} aria-label="Coba lagi" className="clay-soft flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-neutral-200 transition-transform active:scale-90">
+                <Icon name="retry" size={20} />
+              </button>
+            </div>
+          )}
 
           {showQueue && (
             <div className="no-scrollbar mt-4 max-h-[220px] overflow-y-auto rounded-3xl bg-white/[0.04] p-3 ring-1 ring-white/5">

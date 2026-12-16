@@ -197,8 +197,18 @@
 .disc-spinning {
   animation: spin-disc 14s linear infinite;
 }
+/* v21 buffering ring around the play button (thin indeterminate arc).
+   Keyframes keep the -50%/-50% centering the Tailwind classes set. */
+@keyframes buffer-spin {
+  from { transform: translate(-50%, -50%) rotate(0deg); }
+  to { transform: translate(-50%, -50%) rotate(360deg); }
+}
+.buffer-ring {
+  animation: buffer-spin 0.9s linear infinite;
+}
 @media (prefers-reduced-motion: reduce) {
   .disc-spinning,
+  .buffer-ring,
   .animate-eq-1,
   .animate-eq-2,
   .animate-eq-3 {
