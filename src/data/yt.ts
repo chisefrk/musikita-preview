@@ -244,12 +244,13 @@ function base64ToBytes(b64: string): Uint8Array {
 export async function fetchNativeAudioBlob(videoId: string, onProgress?: (pct: number) => void): Promise<string> {
   const hit = blobCache.get(videoId)
   if (hit) return hit
-  const { url, reason, mime } = await resolveDirectStream(videoId)
+  const { url, reason, mime, ua } = await resolveDirectStream(videoId)
+  const issuerUa = ua || VR_UA
   if (!url) throw new Error(reason)
   const CHUNK = 1024 * 1024
   const head = await CapacitorHttp.get({
     url,
-    headers: { 'User-Agent': VR_UA, Range: `bytes=0-${CHUNK - 1}` },
+    headers: { 'User-Agent': issuerUa, Range: `bytes=0-${CHUNK - 1}` },
     responseType: 'arraybuffer',
   })
   if (head.status !== 206 && head.status !== 200) throw new Error(`HTTP ${head.status}`)
@@ -273,7 +274,7 @@ export async function fetchNativeAudioBlob(videoId: string, onProgress?: (pct: n
       let ok = false
       for (let attempt = 0; attempt < 3 && !ok; attempt++) {
         try {
-          const res = await CapacitorHttp.get({ url, headers: { 'User-Agent': VR_UA, Range: `bytes=${a}-${b}` }, responseType: 'arraybuffer' })
+          const res = await CapacitorHttp.get({ url, headers: { 'User-Agent': issuerUa, Range: `bytes=${a}-${b}` }, responseType: 'arraybuffer' })
           if (res.status !== 206 && res.status !== 200) continue
           const bytes = typeof res.data === 'string' ? base64ToBytes(res.data) : new Uint8Array(res.data as ArrayBuffer)
           parts[my + 1] = bytes
@@ -292,10 +293,18 @@ export async function fetchNativeAudioBlob(videoId: string, onProgress?: (pct: n
   return blobUrl
 }
 
+const VISIONOS_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15'
+
+/* Urutan client (riset 2026-12-17): VISIONOS dulu — URL-nya melayani semua
+   bentuk request (plain GET, Range terbuka) tanpa PO token. URL ANDROID_VR
+   menolak Range terbuka dengan 403 (hanya potongan ≤1 MiB), jadi ia cadangan
+   untuk jalur per-potongan. IOS/ANDROID kini butuh PO token → terakhir. */
 const PLAYER_CLIENTS = [
-  { name: 'ANDROID_VR', ua: VR_UA, client: { clientName: 'ANDROID_VR', clientVersion: '1.65.10', deviceMake: 'Oculus', deviceModel: 'Quest 3', osName: 'Android', osVersion: '12L' } },
-  { name: 'IOS', ua: 'com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1 like Mac OS X;)', client: { clientName: 'IOS', clientVersion: '19.45.4', deviceMake: 'Apple', deviceModel: 'iPhone16,2', osName: 'iPhone', osVersion: '18.1.0.22B83' } },
-  { name: 'ANDROID', ua: 'com.google.android.youtube/19.47.53 (Linux; U; Android 14) gzip', client: { clientName: 'ANDROID', clientVersion: '19.47.53', osName: 'Android', osVersion: '14', androidSdkVersion: 34 } },
+  { name: 'VISIONOS', id: '101', ua: VISIONOS_UA, client: { clientName: 'VISIONOS', clientVersion: '1.02', deviceMake: 'Apple', deviceModel: 'RealityDevice17,1', osName: 'visionOS', osVersion: '26.5.23O471' } },
+  { name: 'ANDROID_VR', id: '28', ua: VR_UA, client: { clientName: 'ANDROID_VR', clientVersion: '1.65.10', deviceMake: 'Oculus', deviceModel: 'Quest 3', osName: 'Android', osVersion: '12L' } },
+  { name: 'IOS_PRODUCER', id: '92', ua: 'com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)', client: { clientName: 'IOS_PRODUCER', clientVersion: '0.147.945', deviceMake: 'Apple', deviceModel: 'iPhone16,2', osName: 'iPhone', osVersion: '18.3.2.22D82' } },
+  { name: 'IOS', id: '5', ua: 'com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1 like Mac OS X;)', client: { clientName: 'IOS', clientVersion: '19.45.4', deviceMake: 'Apple', deviceModel: 'iPhone16,2', osName: 'iPhone', osVersion: '18.1.0.22B83' } },
+  { name: 'ANDROID', id: '3', ua: 'com.google.android.youtube/19.47.53 (Linux; U; Android 14) gzip', client: { clientName: 'ANDROID', clientVersion: '19.47.53', osName: 'Android', osVersion: '14', androidSdkVersion: 34 } },
 ]
 
 export async function resolveDirectStream(videoId: string, force = false): Promise<DirectResult> {
@@ -309,23 +318,30 @@ export async function resolveDirectStream(videoId: string, force = false): Promi
       try {
         const res = await CapacitorHttp.post({
           url: 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
-          headers: { 'Content-Type': 'application/json', 'User-Agent': pc.ua, 'X-Goog-Visitor-Id': vd },
+          headers: {
+            'Content-Type': 'application/json',
+            'User-Agent': pc.ua,
+            'X-Goog-Visitor-Id': vd,
+            'X-YouTube-Client-Name': pc.id,
+            'X-YouTube-Client-Version': pc.client.clientVersion,
+            Origin: 'https://www.youtube.com',
+          },
           data: {
-            context: { client: { ...pc.client, hl: 'id', gl: 'ID', visitorData: vd } },
+            context: { client: { ...pc.client, hl: 'id', gl: 'ID', visitorData: vd, userAgent: pc.ua } },
             videoId,
             playbackContext: { contentPlaybackContext: { html5Preference: 'HTML5_PREF_WANTS' } },
             racyCheckOk: true,
             contentCheckOk: true,
           },
         })
-        if (res.status !== 200) { lastReason = `HTTP ${res.status}`; continue }
+        if (res.status !== 200) { lastReason = `${pc.name} HTTP ${res.status}`; continue }
         const json = typeof res.data === 'string' ? JSON.parse(res.data) : res.data
         const ps = json?.playabilityStatus
-        if (ps?.status !== 'OK') { lastReason = ps?.reason || ps?.status || 'status tidak OK'; continue }
+        if (ps?.status !== 'OK') { lastReason = `${pc.name}: ${ps?.reason || ps?.status || 'status tidak OK'}`; continue }
         const formats = (json?.streamingData?.adaptiveFormats || []).filter(
           (f: { mimeType?: string; url?: string }) => f && typeof f.mimeType === 'string' && f.mimeType.startsWith('audio') && f.url,
         )
-        if (!formats.length) { lastReason = 'format audio kosong'; continue }
+        if (!formats.length) { lastReason = `${pc.name}: format audio kosong`; continue }
         formats.sort((a: { mimeType: string; bitrate?: number }, b: { mimeType: string; bitrate?: number }) => {
           const mp4 = (f: { mimeType: string }) => (f.mimeType.includes('mp4') ? 0 : 1)
           return mp4(a) - mp4(b) || (b.bitrate || 0) - (a.bitrate || 0)
