@@ -40,17 +40,6 @@ function Icon({ name, size = 22, className = '' }: { name: string; size?: number
   );
 }
 
-/* iPod-style combined play/pause glyph; the inactive half dims. */
-function PlayPauseGlyph({ playing, className = '' }: { playing: boolean; className?: string }) {
-  return (
-    <svg width="36" height="22" viewBox="0 0 36 22" fill="currentColor" className={className} aria-hidden="true">
-      <path d="M3 3v16l11-8z" opacity={playing ? 0.35 : 1} />
-      <rect x="18" y="3" width="4.5" height="16" opacity={playing ? 1 : 0.35} />
-      <rect x="25.5" y="3" width="4.5" height="16" opacity={playing ? 1 : 0.35} />
-    </svg>
-  );
-}
-
 /* Abstract CSS/SVG artwork — gradient + soft shapes + initial. No real artist photos. */
 function Artwork({ hue, title, size, radius = 16, big = false }: { hue: number; title: string; size: number; radius?: number; big?: boolean }) {
   return (
@@ -128,7 +117,7 @@ function ClickWheel({ playing, shuffle, onToggle, onNext, onPrev, onShuffle }: {
 }) {
   const btn = 'absolute flex h-14 w-14 items-center justify-center rounded-full text-neutral-200 transition-all duration-150 active:scale-90';
   return (
-    <div className="clay relative aspect-square w-[min(236px,62vw)] rounded-full">
+    <div className="clay relative aspect-square w-[min(236px,62vw,27dvh)] rounded-full">
       {/* center hole */}
       <div
         className="clay-inset absolute left-1/2 top-1/2 aspect-square w-[36%] -translate-x-1/2 -translate-y-1/2 rounded-full"
@@ -150,7 +139,7 @@ function ClickWheel({ playing, shuffle, onToggle, onNext, onPrev, onShuffle }: {
         <Icon name="next" size={26} />
       </button>
       <button onClick={onToggle} aria-label={playing ? 'Jeda' : 'Putar'} className={`${btn} bottom-[5%] left-1/2 -translate-x-1/2`}>
-        <PlayPauseGlyph playing={playing} />
+        <Icon name={playing ? 'pause' : 'play'} size={30} />
       </button>
     </div>
   );
@@ -210,6 +199,10 @@ export default function App() {
   const [playing, setPlaying] = useState(false);
   const [pos, setPos] = useState(20);
   const [shuffle, setShuffle] = useState(false);
+  /* Proper shuffle: a shuffled play order played through without repeats,
+     plus a history stack so Prev returns to what actually played. */
+  const [shuffleOrder, setShuffleOrder] = useState<string[]>([]);
+  const [history, setHistory] = useState<string[]>([]);
   const [liked, setLiked] = useState<Record<string, boolean>>({ t1: true, t3: true, t10: true });
   const [albumLiked, setAlbumLiked] = useState<Record<string, boolean>>({});
   const [albumDl, setAlbumDl] = useState<Record<string, boolean>>({});
@@ -243,9 +236,28 @@ export default function App() {
     getEngine().load(t, true);
   };
 
+  const shuffledIds = (list: Track[], firstId: string) => {
+    const rest = list.map((x) => x.id).filter((id) => id !== firstId);
+    for (let i = rest.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [rest[i], rest[j]] = [rest[j], rest[i]];
+    }
+    return [firstId, ...rest];
+  };
+
   const playTrack = (t: Track, q?: Track[]) => {
-    setQueue(q && q.length ? q : albumTracks(t.album).length ? albumTracks(t.album) : tracks);
+    const list = q && q.length ? q : albumTracks(t.album).length ? albumTracks(t.album) : tracks;
+    setQueue(list);
+    setHistory([]);
+    if (shuffle) setShuffleOrder(shuffledIds(list, t.id));
     startTrack(t);
+  };
+
+  const toggleShuffle = () => {
+    const on = !shuffle;
+    setShuffle(on);
+    setHistory([]);
+    if (on) setShuffleOrder(shuffledIds(queue, current.id));
   };
 
   const togglePlay = () => {
@@ -277,23 +289,56 @@ export default function App() {
       void getEngine().play();
       return;
     }
-    if (dir === 1 && shuffle) {
+    if (dir === -1 && !auto && pos > 3) { seekTo(0); return; }
+    const byId = (id: string) => queue.find((t) => t.id === id);
+    if (dir === -1) {
+      /* Prev returns to what actually played before (history), shuffle or not. */
+      const prevId = history[history.length - 1];
+      const prev = prevId ? byId(prevId) : undefined;
+      if (prev) {
+        setHistory(history.slice(0, -1));
+        startTrack(prev);
+        return;
+      }
+      const i = queue.findIndex((t) => t.id === current.id);
+      startTrack(queue[(i - 1 + queue.length) % queue.length]);
+      return;
+    }
+    /* Next */
+    if (shuffle) {
       if (queue.length === 1) { seekTo(0); setPlaying(true); void getEngine().play(); return; }
-      let n = current;
-      while (n.id === current.id) n = queue[Math.floor(Math.random() * queue.length)];
+      const order = shuffleOrder.length === queue.length ? shuffleOrder : shuffledIds(queue, current.id);
+      const idx = order.indexOf(current.id);
+      let nextId = idx >= 0 ? order[idx + 1] : undefined;
+      if (!nextId) {
+        /* Order exhausted: stop (repeat off) or reshuffle a fresh round. */
+        if (auto && repeatRef.current === 'off') {
+          getEngine().pause();
+          setPlaying(false);
+          seekTo(0);
+          return;
+        }
+        const fresh = shuffledIds(queue, current.id);
+        setShuffleOrder(fresh);
+        nextId = fresh[1];
+      } else if (order !== shuffleOrder) {
+        setShuffleOrder(order);
+      }
+      const n = nextId ? byId(nextId) : undefined;
+      if (!n) return;
+      setHistory([...history, current.id]);
       startTrack(n);
       return;
     }
-    if (dir === -1 && !auto && pos > 3) { seekTo(0); return; }
     const i = queue.findIndex((t) => t.id === current.id);
-    if (auto && dir === 1 && repeatRef.current === 'off' && i === queue.length - 1) {
+    if (auto && repeatRef.current === 'off' && i === queue.length - 1) {
       getEngine().pause();
       setPlaying(false);
       seekTo(0);
       return;
     }
-    const n = queue[(i + dir + queue.length) % queue.length];
-    startTrack(n);
+    setHistory([...history, current.id]);
+    startTrack(queue[(i + 1) % queue.length]);
   };
   const stepRef = useRef(step);
   stepRef.current = step;
@@ -696,7 +741,7 @@ export default function App() {
           </header>
 
           <div className="mt-3 flex justify-center">
-            <div className="clay-soft w-[min(232px,62vw)] rounded-[26px] p-2">
+            <div className="clay-soft w-[min(232px,62vw,26dvh)] rounded-[26px] p-2">
               <Artwork hue={current.hue} title={current.title} size={216} radius={20} big />
             </div>
           </div>
@@ -721,7 +766,7 @@ export default function App() {
               onToggle={togglePlay}
               onNext={() => step(1)}
               onPrev={() => step(-1)}
-              onShuffle={() => setShuffle(!shuffle)}
+              onShuffle={toggleShuffle}
             />
           </div>
 
