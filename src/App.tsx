@@ -115,7 +115,7 @@ function ClickWheel({ playing, shuffle, onToggle, onNext, onPrev, onShuffle }: {
   playing: boolean; shuffle: boolean;
   onToggle: () => void; onNext: () => void; onPrev: () => void; onShuffle: () => void;
 }) {
-  const btn = 'absolute flex h-14 w-14 items-center justify-center rounded-full text-neutral-200 transition-all duration-150 active:scale-90';
+  const btn = 'absolute flex h-12 w-12 items-center justify-center rounded-full text-neutral-200 transition-all duration-150 active:scale-90';
   return (
     <div className="clay relative aspect-square w-[min(236px,62vw,27dvh)] rounded-full">
       {/* center hole */}
@@ -127,7 +127,7 @@ function ClickWheel({ playing, shuffle, onToggle, onNext, onPrev, onShuffle }: {
         onClick={onShuffle}
         aria-label={shuffle ? 'Matikan acak' : 'Acak'}
         aria-pressed={shuffle}
-        className={`${btn} left-1/2 top-[4%] -translate-x-1/2 flex-col ${shuffle ? 'clay-inset' : ''}`}
+        className={`${btn} left-1/2 top-[7%] -translate-x-1/2 flex-col ${shuffle ? 'clay-inset' : ''}`}
       >
         <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className={shuffle ? 'text-[var(--accent)]' : 'text-neutral-400'} aria-hidden="true">
           <path d="M2 18h4l10-12h4" />
@@ -798,7 +798,12 @@ export default function App() {
               aria-pressed={repeat !== 'off'}
               className={`relative flex h-11 w-11 items-center justify-center rounded-full transition-all active:scale-90 ${repeat !== 'off' ? 'clay-inset text-[var(--accent)]' : 'clay-soft text-neutral-300'}`}
             >
-              <Icon name="repeat" size={19} />
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="m17 2 4 4-4 4" />
+                <path d="M3 11v-1a4 4 0 0 1 4-4h14" />
+                <path d="m7 22-4-4 4-4" />
+                <path d="M21 13v1a4 4 0 0 1-4 4H3" />
+              </svg>
               {repeat === 'one' && <span className="absolute right-1 top-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[var(--accent)] text-[8px] font-bold text-black">1</span>}
             </button>
             <button
