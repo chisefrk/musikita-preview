@@ -267,7 +267,7 @@ export default function App() {
   const [repeat, setRepeat] = useState<'off' | 'all' | 'one'>('all');
   const [menu, setMenu] = useState<MenuState>(null);
   const [query, setQuery] = useState('');
-  const [homeGenre, setHomeGenre] = useState('Semua');
+  const homeGenre = 'Semua';
   const [theme, setTheme] = useState<'clay' | 'material'>(() => (typeof localStorage !== 'undefined' && localStorage.getItem('musikita-theme') === 'material' ? 'material' : 'clay'));
   /* Real-data state */
   const [demoMode, setDemoMode] = useState(false);
@@ -275,7 +275,7 @@ export default function App() {
   const [reloadKey, setReloadKey] = useState(0);
   const [playNotice, setPlayNotice] = useState('');
   const failCountRef = useRef(0);
-  const [streamFallback, setStreamFallback] = useState(false);
+  const [, setStreamFallback] = useState(false);
   const [playSource, setPlaySource] = useState<'direct' | 'server' | 'demo' | null>(null);
   const [directReason, setDirectReason] = useState('');
   const [streamLoading, setStreamLoading] = useState(0); // 0 = tidak memuat, 1-100 = persen unduh lagu
@@ -768,7 +768,6 @@ export default function App() {
         {streamLoading > 0 && <p className="px-4 pb-1 text-[10px] text-neutral-400" role="status">memuat lagu asli… {streamLoading}%</p>}
         {streamLoading === 0 && playSource === 'direct' && <p className="px-4 pb-1 text-[10px] text-[var(--accent)]" role="status">● streaming langsung</p>}
         {streamLoading === 0 && playSource === 'server' && <p className="px-4 pb-1 text-[10px] text-neutral-400" role="status">● via server</p>}
-        {streamLoading === 0 && playSource === 'demo' && <p className="px-4 pb-1 text-[10px] text-neutral-500" role="status">● mode demo sintetis</p>}
       </div>
     </div>
   );
@@ -818,12 +817,7 @@ export default function App() {
             )}
           </header>
 
-          <main className="no-scrollbar flex-1 overflow-y-auto px-5 pb-44 pt-2">
-            {demoMode && (
-              <button onClick={() => void retryBackend()} className="mb-4 w-full rounded-2xl bg-surface-2 px-4 py-2.5 text-center text-[12.5px] text-on-variant" role="status">
-                Mode demo — server tidak terjangkau · ketuk untuk coba lagi
-              </button>
-            )}
+          <main className="no-scrollbar flex-1 overflow-y-auto px-5 pb-60 pt-2">
             {loadError && !demoMode && (
               <button onClick={() => { homeCacheRef.current = {}; setLoadError(false); setReloadKey((k) => k + 1); }} className="mb-4 w-full rounded-2xl bg-surface-2 px-4 py-2.5 text-center text-[12.5px] text-on-variant" role="status">
                 Gagal memuat lagu — cek koneksi · ketuk untuk coba lagi
@@ -834,21 +828,6 @@ export default function App() {
             )}
             {tab === 'home' && (
               <div className="space-y-7">
-                <section>
-                  <h3 className="mb-3 text-[15px] font-semibold text-on">Pilih Kategori</h3>
-                  <div className="no-scrollbar -mx-5 flex gap-2.5 overflow-x-auto px-5 pb-1">
-                    {CATEGORIES.map((g) => (
-                      <button
-                        key={g}
-                        onClick={() => setHomeGenre(g)}
-                        aria-pressed={homeGenre === g}
-                        className={`min-h-[44px] shrink-0 rounded-full px-4 text-[13px] font-medium transition-all active:scale-95 ${homeGenre === g ? 'clay-lime font-semibold' : 'clay-soft text-on-variant'}`}
-                      >
-                        {g}
-                      </button>
-                    ))}
-                  </div>
-                </section>
                 <section>
                   <div className="mb-3 flex items-center justify-between">
                     <h3 className="text-[15px] font-semibold text-on">Lagu Populer</h3>
@@ -1017,7 +996,7 @@ export default function App() {
             )}
           </main>
 
-          {miniPlayer}
+          {(!IS_NATIVE || current.videoId) && miniPlayer}
 
           <nav className="safe-bottom absolute inset-x-0 bottom-0 px-4 pb-3">
             <div className="clay flex items-center justify-around rounded-[28px] px-2 py-1.5">
@@ -1232,11 +1211,10 @@ export default function App() {
             </button>
           </div>
 
-          <p className="mt-3 text-center text-[10px] tracking-wide text-neutral-600">Musikita preview · v14</p>
+          <p className="mt-3 text-center text-[10px] tracking-wide text-neutral-600">Musikita preview · v15</p>
           {streamLoading > 0 && <p className="mt-1 text-center text-[11px] text-neutral-400" role="status">memuat lagu asli… {streamLoading}%</p>}
           {playSource === 'direct' && <p className="mt-1 text-center text-[11px] text-[var(--accent)]" role="status">● streaming langsung dari YouTube (cara Metrolist)</p>}
           {playSource === 'server' && <p className="mt-1 text-center text-[11px] text-neutral-400" role="status">● via server{directReason && directReason !== 'web' ? ` · langsung gagal: ${directReason}` : ''}</p>}
-          {playSource === 'demo' && <p className="mt-1 text-center text-[11px] text-neutral-500" role="status">{streamFallback ? 'stream gagal, mode demo sintetis' : '● mode demo sintetis'}</p>}
 
           {showQueue && (
             <div className="no-scrollbar mt-4 max-h-[220px] overflow-y-auto rounded-3xl bg-white/[0.04] p-3 ring-1 ring-white/5">
