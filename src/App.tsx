@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { albums, albumTracks, coverGradient, lyrics, lyricsByTrack, tracks, type Track } from './data/dummy';
 import { GenerativeEngine } from './audio/engine';
-import { CATEGORIES, CATEGORY_QUERIES, FOR_YOU_QUERY, fetchAudioBlob, prefetchAudio, upgradeThumb, ytSearch } from './data/yt';
+import { CATEGORIES, CATEGORY_QUERIES, FOR_YOU_QUERY, fetchAudioBlob, prefetchAudio, resolveDirectStream, upgradeThumb, ytSearch } from './data/yt';
 
 type Tab = 'home' | 'search' | 'library' | 'profile';
 type View = 'tabs' | 'album' | 'player';
@@ -283,6 +283,7 @@ export default function App() {
   const homeCacheRef = useRef<Record<string, Track[]>>({});
   const playedRef = useRef(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const directRef = useRef(false);
   const modeRef = useRef<'stream' | 'engine'>('engine');
   const demoTracks = homeGenre === 'Semua' ? tracks : tracks.filter((t) => t.genre === homeGenre);
   const homeTracks = demoMode ? demoTracks : (homeData[homeGenre] ?? []);
@@ -341,20 +342,40 @@ export default function App() {
       getEngine().pause();
       const seq = ++loadSeqRef.current;
       setStreamLoading(1);
-      void fetchAudioBlob(t.videoId, (pct) => { if (loadSeqRef.current === seq) setStreamLoading(Math.max(1, pct)); })
-        .then((url) => {
+      directRef.current = false;
+      const prefetchNext = () => {
+        const list = queueRef.current;
+        const idx = list.findIndex((x) => x.id === t.id);
+        const next = list.length ? list[(idx + 1) % list.length] : undefined;
+        if (next?.videoId && next.id !== t.id) prefetchAudio(next.videoId);
+      };
+      const viaBlob = () => {
+        void fetchAudioBlob(t.videoId!, (pct) => { if (loadSeqRef.current === seq) setStreamLoading(Math.max(1, pct)); })
+          .then((url) => {
+            if (loadSeqRef.current !== seq) return;
+            setStreamLoading(0);
+            audio.src = url;
+            audio.currentTime = 0;
+            if (playingRef.current) void audio.play().catch(() => { /* error event → fallback */ });
+            prefetchNext();
+          })
+          .catch(() => { if (loadSeqRef.current === seq) { setStreamLoading(0); onStreamError(); } });
+      };
+      /* Jalur Metrolist dulu: streaming langsung dari googlevideo (native).
+         Gagal resolve → jalur blob server; gagal di tengah jalan → onStreamError
+         mencoba blob sebelum jatuh ke mesin generatif. */
+      void resolveDirectStream(t.videoId!)
+        .then((direct) => {
           if (loadSeqRef.current !== seq) return;
+          if (!direct) { viaBlob(); return; }
+          directRef.current = true;
           setStreamLoading(0);
-          audio.src = url;
+          audio.src = direct;
           audio.currentTime = 0;
-          if (playingRef.current) void audio.play().catch(() => { /* error event → fallback */ });
-          /* Siapkan lagu berikutnya di latar agar perpindahan instan. */
-          const list = queueRef.current;
-          const idx = list.findIndex((x) => x.id === t.id);
-          const next = list.length ? list[(idx + 1) % list.length] : undefined;
-          if (next?.videoId && next.id !== t.id) prefetchAudio(next.videoId);
+          if (playingRef.current) void audio.play().catch(() => { /* error event → blob */ });
+          prefetchNext();
         })
-        .catch(() => { if (loadSeqRef.current === seq) { setStreamLoading(0); onStreamError(); } });
+        .catch(() => { if (loadSeqRef.current === seq) viaBlob(); });
     } else {
       modeRef.current = 'engine';
       if (audio) { audio.pause(); audio.removeAttribute('src'); }
@@ -363,8 +384,26 @@ export default function App() {
   };
 
   const onStreamError = () => {
-    /* Stream gagal: lanjutkan lagu yang sama dengan mesin generatif. */
     if (modeRef.current !== 'stream') return;
+    /* Streaming langsung gagal di tengah jalan: coba jalur blob server dulu. */
+    if (directRef.current && current.videoId && !demoMode) {
+      directRef.current = false;
+      const t = current;
+      const seq = ++loadSeqRef.current;
+      const audio = audioRef.current;
+      setStreamLoading(1);
+      void fetchAudioBlob(t.videoId, (pct) => { if (loadSeqRef.current === seq) setStreamLoading(Math.max(1, pct)); })
+        .then((url) => {
+          if (loadSeqRef.current !== seq || !audio) return;
+          setStreamLoading(0);
+          audio.src = url;
+          audio.currentTime = 0;
+          if (playingRef.current) void audio.play().catch(() => { /* error event → generatif */ });
+        })
+        .catch(() => { if (loadSeqRef.current === seq) { setStreamLoading(0); onStreamError(); } });
+      return;
+    }
+    /* Stream gagal total: lanjutkan lagu yang sama dengan mesin generatif. */
     modeRef.current = 'engine';
     setStreamFallback(true);
     const audio = audioRef.current;
@@ -1131,7 +1170,7 @@ export default function App() {
             </button>
           </div>
 
-          <p className="mt-3 text-center text-[10px] tracking-wide text-neutral-600">Musikita preview · v10</p>
+          <p className="mt-3 text-center text-[10px] tracking-wide text-neutral-600">Musikita preview · v11</p>
           {streamLoading > 0 && <p className="mt-1 text-center text-[11px] text-neutral-400" role="status">memuat lagu asli… {streamLoading}%</p>}
           {streamFallback && <p className="mt-1 text-center text-[11px] text-neutral-500" role="status">stream gagal, mode demo</p>}
 

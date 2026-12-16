@@ -117,6 +117,68 @@ export function fetchAudioBlob(videoId: string, onProgress?: (pct: number) => vo
   return job
 }
 
+/* ---- Jalur Metrolist: resolve stream LANGSUNG dari HP (native saja) ----
+   Metrolist tidak mengunduh lagu karena HP-nya sendiri yang meminta URL
+   googlevideo ke InnerTube (IP residensial lolos bot-check), lalu player
+   streaming progresif dari URL itu. Di sini sama: CapacitorHttp (request
+   native, bebas CORS) memanggil player ANDROID_VR, URL audio dipakai
+   langsung sebagai src <audio> — streaming beneran, tanpa unduh penuh.
+   Bila resolve langsung gagal (bot-check/poToken), jatuh ke jalur blob
+   server di atas. Di web (bukan native) resolve langsung mustahil (CORS),
+   jadi selalu jalur blob. */
+import { Capacitor, CapacitorHttp } from '@capacitor/core'
+
+const VR_UA = 'com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip'
+let visitorDataCache = ''
+const directCache = new Map<string, { url: string; expires: number }>()
+
+async function getVisitorData(): Promise<string> {
+  if (visitorDataCache) return visitorDataCache
+  const res = await CapacitorHttp.get({
+    url: 'https://music.youtube.com/',
+    headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36', 'Accept-Language': 'en-US' },
+  })
+  const html = typeof res.data === 'string' ? res.data : ''
+  const m = html.match(/"VISITOR_DATA":"([^"]+)"/) || html.match(/"visitorData":"([^"]+)"/)
+  visitorDataCache = m ? m[1] : ''
+  return visitorDataCache
+}
+
+export async function resolveDirectStream(videoId: string): Promise<string | null> {
+  if (!Capacitor.isNativePlatform()) return null
+  const hit = directCache.get(videoId)
+  if (hit && hit.expires > Date.now()) return hit.url
+  try {
+    const vd = await getVisitorData()
+    const res = await CapacitorHttp.post({
+      url: 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
+      headers: { 'Content-Type': 'application/json', 'User-Agent': VR_UA, 'X-Goog-Visitor-Id': vd },
+      data: {
+        context: { client: { clientName: 'ANDROID_VR', clientVersion: '1.65.10', deviceMake: 'Oculus', deviceModel: 'Quest 3', osName: 'Android', osVersion: '12L', hl: 'id', gl: 'ID', visitorData: vd } },
+        videoId,
+        playbackContext: { contentPlaybackContext: { html5Preference: 'HTML5_PREF_WANTS' } },
+        racyCheckOk: true,
+        contentCheckOk: true,
+      },
+    })
+    const json = typeof res.data === 'string' ? JSON.parse(res.data) : res.data
+    if (json?.playabilityStatus?.status !== 'OK') return null
+    const formats = (json?.streamingData?.adaptiveFormats || []).filter(
+      (f: { mimeType?: string; url?: string }) => f && typeof f.mimeType === 'string' && f.mimeType.startsWith('audio') && f.url,
+    )
+    if (!formats.length) return null
+    formats.sort((a: { mimeType: string; bitrate?: number }, b: { mimeType: string; bitrate?: number }) => {
+      const mp4 = (f: { mimeType: string }) => (f.mimeType.includes('mp4') ? 0 : 1)
+      return mp4(a) - mp4(b) || (b.bitrate || 0) - (a.bitrate || 0)
+    })
+    const ttl = Math.min(parseInt(json?.streamingData?.expiresInSeconds, 10) || 5400, 5400)
+    directCache.set(videoId, { url: formats[0].url, expires: Date.now() + ttl * 1000 })
+    return formats[0].url as string
+  } catch {
+    return null
+  }
+}
+
 export function prefetchAudio(videoId?: string): void {
   if (!videoId || blobCache.has(videoId) || inflight.has(videoId)) return
   void fetchAudioBlob(videoId).catch(() => { /* prefetch gagal: abaikan */ })
