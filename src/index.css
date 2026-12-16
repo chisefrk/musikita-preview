@@ -26,6 +26,70 @@
   color-scheme: dark;
 }
 
+/* Material You (M3) theme — tonal surfaces from a lime seed, flat elevation
+   instead of clay shadows. Applied via `.material` on <html>. */
+.material {
+  --bg: #111410;
+  --surface-low: #191d17;
+  --secondary-container: #3f4a3a;
+  --surface: #1c211a;
+  --surface-2: #262b23;
+  --surface-3: #31372d;
+  --on-surface: #e2e3dc;
+  --on-surface-variant: #c2c8bb;
+  --primary: #a9d68f;
+  --on-primary: #173508;
+  --primary-container: #2e4a22;
+  --on-primary-container: #c4f0aa;
+  --accent: #a9d68f;
+  --outline: #42493e;
+  --player-top: #1c211a;
+  --player-bottom: #111410;
+  color-scheme: dark;
+}
+.material.light {
+  --bg: #f8faf2;
+  --surface-low: #f0f4e8;
+  --secondary-container: #d9e7cb;
+  --surface: #f8faf2;
+  --surface-2: #e8eee0;
+  --surface-3: #dde5d2;
+  --on-surface: #191d16;
+  --on-surface-variant: #43483f;
+  --primary: #3c6624;
+  --on-primary: #ffffff;
+  --primary-container: #bdf0a0;
+  --on-primary-container: #0c2000;
+  --accent: #3c6624;
+  --outline: #c3c8bb;
+  --player-top: #232a20;
+  --player-bottom: #141810;
+  color-scheme: light;
+}
+:root {
+  --player-top: #1e1e1e;
+  --player-bottom: #0f0f0f;
+}
+/* In Material You mode the clay surfaces become flat tonal containers. */
+.material .clay,
+.material .clay-soft {
+  background: var(--surface-2);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+}
+.material .clay-inset {
+  background: var(--secondary-container);
+  box-shadow: none;
+}
+.material .clay-lime {
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+  box-shadow: none;
+}
+.material .clay-ball {
+  background: var(--primary);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
 .light {
   --bg: #f4f4fb;
   --surface-low: #e9e6f7;
@@ -109,6 +173,7 @@
       inset -4px -4px 9px rgba(255, 255, 255, 0.05);
   }
   .clay-lime {
+    color: #22300a;
     background: linear-gradient(145deg, #c8f56a 0%, #a8e63a 55%, #8fd11f 100%);
     box-shadow:
       6px 8px 16px rgba(0, 0, 0, 0.4),

@@ -4,7 +4,7 @@ import { GenerativeEngine } from './audio/engine';
 
 type Tab = 'home' | 'search' | 'library' | 'profile';
 type View = 'tabs' | 'album' | 'player';
-type MenuState = null | { kind: 'player' } | { kind: 'album' } | { kind: 'track'; id: string };
+type MenuState = null | { kind: 'player' } | { kind: 'album' } | { kind: 'track'; id: string } | { kind: 'theme' };
 
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
@@ -222,7 +222,7 @@ export default function App() {
   const [menu, setMenu] = useState<MenuState>(null);
   const [query, setQuery] = useState('');
   const [homeGenre, setHomeGenre] = useState('Semua');
-  const greeting = (() => { const h = new Date().getHours(); return h < 11 ? 'Selamat pagi!' : h < 15 ? 'Selamat siang!' : h < 19 ? 'Selamat sore!' : 'Selamat malam!'; })();
+  const [theme, setTheme] = useState<'clay' | 'material'>(() => (typeof localStorage !== 'undefined' && localStorage.getItem('musikita-theme') === 'material' ? 'material' : 'clay'));
   const homeTracks = homeGenre === 'Semua' ? tracks : tracks.filter((t) => t.genre === homeGenre);
 
   /* Generative audio: pressing play produces real (synthesized) sound. */
@@ -240,6 +240,11 @@ export default function App() {
     document.documentElement.classList.toggle('light', light);
     document.documentElement.classList.toggle('dark', !light);
   }, [light]);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('material', theme === 'material');
+    try { localStorage.setItem('musikita-theme', theme); } catch { /* abaikan */ }
+  }, [theme]);
 
   const startTrack = (t: Track) => {
     setCurrent(t);
@@ -419,10 +424,10 @@ export default function App() {
       aria-current={tab === id ? 'page' : undefined}
       className="flex min-h-[52px] flex-col items-center justify-center gap-0.5 px-3 text-[11px] transition-all duration-200"
     >
-      <span className={`flex h-10 w-10 items-center justify-center rounded-full transition-all duration-200 ${tab === id ? 'clay-lime text-[#22300a]' : 'text-neutral-400'}`}>
+      <span className={`flex h-10 w-10 items-center justify-center rounded-full transition-all duration-200 ${tab === id ? 'clay-lime' : 'text-neutral-400'}`}>
         <Icon name={icon} size={20} />
       </span>
-      <span className={tab === id ? 'font-semibold text-white' : 'text-neutral-500'}>{label}</span>
+      <span className={tab === id ? 'font-semibold text-on' : 'text-on-variant'}>{label}</span>
     </button>
   );
 
@@ -433,8 +438,8 @@ export default function App() {
           <button onClick={openPlayer} className="flex min-w-0 flex-1 items-center gap-3 text-left" aria-label="Buka pemutar">
             <Cover hue={current.hue} title={current.title} size={42} radius={9} />
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-medium text-white">{current.title}</span>
-              <span className="block truncate text-[12px] text-neutral-400">{current.artist}</span>
+              <span className="block truncate text-sm font-medium text-on">{current.title}</span>
+              <span className="block truncate text-[12px] text-on-variant">{current.artist}</span>
             </span>
           </button>
           <button
@@ -447,7 +452,7 @@ export default function App() {
           <button
             onClick={togglePlay}
             aria-label={playing ? 'Jeda' : 'Putar'}
-            className="flex h-11 w-11 shrink-0 items-center justify-center text-white transition-transform active:scale-90"
+            className="flex h-11 w-11 shrink-0 items-center justify-center text-on transition-transform active:scale-90"
           >
             <Icon name={playing ? 'pause' : 'play'} size={24} />
           </button>
@@ -464,33 +469,49 @@ export default function App() {
       {/* ---------- TABS SHELL ---------- */}
       {view === 'tabs' && (
         <>
-          <header className="flex items-center gap-3 px-5 pb-1 pt-5">
-            <div className="clay-lime flex h-11 w-11 shrink-0 items-center justify-center rounded-full font-display text-[17px] text-[#22300a]" aria-hidden>C</div>
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-[12px] text-neutral-400">{greeting}</p>
-              <h1 className="truncate text-[16px] font-semibold leading-tight text-white">Chise</h1>
-            </div>
+          <header className="relative flex items-center gap-3 px-5 pb-1 pt-5">
+            <h1 className="font-display min-w-0 flex-1 truncate text-[26px] leading-none text-on">Musikita</h1>
+            <button
+              onClick={() => setMenu(menu?.kind === 'theme' ? null : { kind: 'theme' })}
+              aria-label="Pilih tema"
+              aria-expanded={menu?.kind === 'theme'}
+              className="clay-soft flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-on transition-transform active:scale-90"
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10" />
+                <circle cx="8" cy="9" r="1.4" fill="currentColor" stroke="none" />
+                <circle cx="15.5" cy="8" r="1.4" fill="currentColor" stroke="none" />
+                <circle cx="16" cy="14.5" r="1.4" fill="currentColor" stroke="none" />
+                <path d="M12 22a2.5 2.5 0 0 0 2.5-2.5c0-1-.8-1.7-1.7-2.2-.7-.4-1-1-1-1.8" />
+              </svg>
+            </button>
             <button
               onClick={() => setLight(!light)}
               aria-label={light ? 'Mode gelap' : 'Mode terang'}
-              className="clay-soft flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-neutral-200 transition-transform active:scale-90"
+              className="clay-soft flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-on transition-transform active:scale-90"
             >
               <Icon name={light ? 'moon' : 'sun'} size={19} />
             </button>
+            {menu?.kind === 'theme' && (
+              <MenuCard className="absolute right-5 top-16">
+                <MenuItem label={theme === 'clay' ? '✓ Clay (gelap lime)' : 'Clay (gelap lime)'} onClick={() => { setTheme('clay'); setMenu(null); }} />
+                <MenuItem label={theme === 'material' ? '✓ Material You' : 'Material You'} onClick={() => { setTheme('material'); setMenu(null); }} />
+              </MenuCard>
+            )}
           </header>
 
           <main className="no-scrollbar flex-1 overflow-y-auto px-5 pb-44 pt-2">
             {tab === 'home' && (
               <div className="space-y-7">
                 <section>
-                  <h3 className="mb-3 text-[15px] font-semibold text-white">Pilih Kategori</h3>
+                  <h3 className="mb-3 text-[15px] font-semibold text-on">Pilih Kategori</h3>
                   <div className="no-scrollbar -mx-5 flex gap-2.5 overflow-x-auto px-5 pb-1">
                     {['Semua', ...genres].map((g) => (
                       <button
                         key={g}
                         onClick={() => setHomeGenre(g)}
                         aria-pressed={homeGenre === g}
-                        className={`min-h-[44px] shrink-0 rounded-full px-4 text-[13px] font-medium transition-all active:scale-95 ${homeGenre === g ? 'clay-lime font-semibold text-[#22300a]' : 'clay-soft text-neutral-300'}`}
+                        className={`min-h-[44px] shrink-0 rounded-full px-4 text-[13px] font-medium transition-all active:scale-95 ${homeGenre === g ? 'clay-lime font-semibold' : 'clay-soft text-on-variant'}`}
                       >
                         {g}
                       </button>
@@ -499,8 +520,8 @@ export default function App() {
                 </section>
                 <section>
                   <div className="mb-3 flex items-center justify-between">
-                    <h3 className="text-[15px] font-semibold text-white">Lagu Populer</h3>
-                    <button onClick={() => setTab('search')} className="flex min-h-[44px] items-center gap-1 text-[12.5px] text-neutral-400 transition-colors hover:text-white">
+                    <h3 className="text-[15px] font-semibold text-on">Lagu Populer</h3>
+                    <button onClick={() => setTab('search')} className="flex min-h-[44px] items-center gap-1 text-[12.5px] text-on-variant transition-colors hover:text-on">
                       Lihat semua <Icon name="chevDown" size={14} className="-rotate-90" />
                     </button>
                   </div>
@@ -510,15 +531,15 @@ export default function App() {
                         <span className={`block rounded-[24px] p-1.5 ${current.id === t.id ? 'clay-inset' : 'clay-soft'}`}>
                           <Artwork hue={t.hue} title={t.title} size={114} radius={18} />
                         </span>
-                        <span className={`mt-2 block truncate text-[13.5px] font-medium ${current.id === t.id ? 'text-[var(--accent)]' : 'text-white'}`}>{t.title}</span>
-                        <span className="block truncate text-[12px] text-neutral-500">{t.artist}</span>
+                        <span className={`mt-2 block truncate text-[13.5px] font-medium ${current.id === t.id ? 'text-[var(--accent)]' : 'text-on'}`}>{t.title}</span>
+                        <span className="block truncate text-[12px] text-on-variant">{t.artist}</span>
                       </button>
                     ))}
-                    {homeTracks.length === 0 && <p className="py-6 text-sm text-neutral-500">Belum ada lagu contoh di kategori ini.</p>}
+                    {homeTracks.length === 0 && <p className="py-6 text-sm text-on-variant">Belum ada lagu contoh di kategori ini.</p>}
                   </div>
                 </section>
                 <section>
-                  <h3 className="mb-3 text-[15px] font-semibold text-white">Koleksi Baru</h3>
+                  <h3 className="mb-3 text-[15px] font-semibold text-on">Koleksi Baru</h3>
                   <div className="no-scrollbar -mx-5 flex gap-4 overflow-x-auto px-5 pb-1">
                     {albums.map((a) => (
                       <button
@@ -531,8 +552,8 @@ export default function App() {
                         <span className="absolute inset-0 bg-gradient-to-r from-black/55 via-black/25 to-transparent" aria-hidden />
                         <span className="relative flex h-full flex-col justify-end p-4">
                           <span className="font-display text-[19px] leading-tight text-white">{a.title}</span>
-                          <span className="mt-0.5 text-[12px] text-white/75">{a.artist} · Jelajahi {a.trackCount} lagu</span>
-                          <span className="clay-lime mt-2.5 flex h-8 w-8 items-center justify-center rounded-full text-[#22300a]">
+                          <span className="mt-0.5 text-[12px] text-on/75">{a.artist} · Jelajahi {a.trackCount} lagu</span>
+                          <span className="clay-lime mt-2.5 flex h-8 w-8 items-center justify-center rounded-full">
                             <Icon name="chevDown" size={15} className="-rotate-90" />
                           </span>
                         </span>
@@ -541,7 +562,7 @@ export default function App() {
                   </div>
                 </section>
                 <section>
-                  <h3 className="mb-3 text-[15px] font-semibold text-white">Putar lagi</h3>
+                  <h3 className="mb-3 text-[15px] font-semibold text-on">Putar lagi</h3>
                   <div className="grid grid-cols-2 gap-2.5">
                     {tracks.slice(0, 4).map((t) => (
                       <button
@@ -551,15 +572,15 @@ export default function App() {
                       >
                         <Cover hue={t.hue} title={t.title} size={42} radius={13} />
                         <span className="min-w-0">
-                          <span className={`block truncate text-[13px] font-medium leading-tight ${current.id === t.id ? 'text-[var(--accent)]' : 'text-white'}`}>{t.title}</span>
-                          <span className="block truncate text-[12px] text-neutral-500">{t.artist}</span>
+                          <span className={`block truncate text-[13px] font-medium leading-tight ${current.id === t.id ? 'text-[var(--accent)]' : 'text-on'}`}>{t.title}</span>
+                          <span className="block truncate text-[12px] text-on-variant">{t.artist}</span>
                         </span>
                       </button>
                     ))}
                   </div>
                 </section>
                 <section>
-                  <h3 className="mb-2 text-[15px] font-semibold text-white">Lagu untukmu</h3>
+                  <h3 className="mb-2 text-[15px] font-semibold text-on">Lagu untukmu</h3>
                   <div className="space-y-2">
                     {homeTracks.map((t) => (
                       <TrackRow key={t.id} t={t} active={current.id === t.id} onPlay={(tr) => playTrack(tr, homeTracks)} />
@@ -677,7 +698,7 @@ export default function App() {
 
       {/* ---------- ALBUM SCREEN ---------- */}
       {view === 'album' && (
-        <div className="absolute inset-0 z-20 flex flex-col" style={{ background: 'linear-gradient(180deg, #1d1d1d 0%, #141414 40%, #101010 100%)' }}>
+        <div className="absolute inset-0 z-20 flex flex-col" style={{ background: 'linear-gradient(180deg, var(--player-top) 0%, var(--player-bottom) 100%)' }}>
           <header className="relative flex items-center gap-2 px-3 pb-1 pt-5">
             <button onClick={() => { setView('tabs'); setMenu(null); }} aria-label="Kembali" className="flex h-11 w-11 shrink-0 items-center justify-center text-neutral-300 transition-transform active:scale-90">
               <Icon name="chevLeft" size={22} />
@@ -764,14 +785,14 @@ export default function App() {
                 <button onClick={openPlayer} className="flex min-w-0 flex-1 items-center gap-3 text-left" aria-label="Buka pemutar">
                   <Cover hue={current.hue} title={current.title} size={42} radius={9} />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium text-white">{current.title}</span>
-                    <span className="block truncate text-[12px] text-neutral-400">{current.artist}</span>
+                    <span className="block truncate text-sm font-medium text-on">{current.title}</span>
+                    <span className="block truncate text-[12px] text-on-variant">{current.artist}</span>
                   </span>
                 </button>
                 <button onClick={() => toggleLike(current.id)} aria-label={liked[current.id] ? 'Batal sukai' : 'Sukai'} className={`flex h-11 w-11 shrink-0 items-center justify-center ${liked[current.id] ? 'text-[var(--accent)]' : 'text-neutral-300'}`}>
                   <Icon name="heart" size={20} />
                 </button>
-                <button onClick={togglePlay} aria-label={playing ? 'Jeda' : 'Putar'} className="flex h-11 w-11 shrink-0 items-center justify-center text-white transition-transform active:scale-90">
+                <button onClick={togglePlay} aria-label={playing ? 'Jeda' : 'Putar'} className="flex h-11 w-11 shrink-0 items-center justify-center text-on transition-transform active:scale-90">
                   <Icon name={playing ? 'pause' : 'play'} size={24} />
                 </button>
               </div>
@@ -785,7 +806,7 @@ export default function App() {
 
       {/* ---------- NOW PLAYING ---------- */}
       {view === 'player' && (
-        <div className="no-scrollbar absolute inset-0 z-20 flex flex-col overflow-y-auto px-6 pb-6 pt-4" style={{ background: 'linear-gradient(180deg, #1e1e1e 0%, #141414 45%, #0f0f0f 100%)' }}>
+        <div className="no-scrollbar absolute inset-0 z-20 flex flex-col overflow-y-auto px-6 pb-6 pt-4" style={{ background: 'linear-gradient(180deg, var(--player-top) 0%, var(--player-bottom) 100%)' }}>
           <header className="relative flex items-center gap-2">
             <button onClick={() => { setView(playerFrom); setMenu(null); }} aria-label="Kembali" className="flex h-11 w-11 shrink-0 items-center justify-center text-neutral-300 transition-transform active:scale-90">
               <Icon name="chevLeft" size={22} />
@@ -873,7 +894,7 @@ export default function App() {
             </button>
           </div>
 
-          <p className="mt-3 text-center text-[10px] tracking-wide text-neutral-600">Musikita preview · v7</p>
+          <p className="mt-3 text-center text-[10px] tracking-wide text-neutral-600">Musikita preview · v8</p>
 
           {showQueue && (
             <div className="no-scrollbar mt-4 max-h-[220px] overflow-y-auto rounded-3xl bg-white/[0.04] p-3 ring-1 ring-white/5">
