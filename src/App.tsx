@@ -283,6 +283,13 @@ export default function App() {
   currentRef.current = current;
   const blobTriedRef = useRef(false);
   const watchdogRef = useRef<number | undefined>(undefined);
+  /* v19 safety net: ExoPlayer bisa macet tanpa error (buffering selamanya).
+     nativeProgressRef = player benar-benar bergerak; nativeFallbackRef =
+     lagu ini diputar lewat unduhan per-potongan (elemen audio), bukan ExoPlayer. */
+  const nativeProgressRef = useRef(false);
+  const nativeRetriedRef = useRef(false);
+  const nativeFallbackRef = useRef(false);
+  const nativeWatchdogRef = useRef<number | undefined>(undefined);
   const [, setStreamFallback] = useState(false);
   const [, setPlaySource] = useState<'direct' | 'server' | 'demo' | null>(null);
   const [directReason, setDirectReason] = useState('');
@@ -328,14 +335,17 @@ export default function App() {
 
   const pausePlayback = () => {
     if (modeRef.current === 'stream') {
-      if (IS_NATIVE) void NativePlayer.pause().catch(() => {});
+      if (IS_NATIVE && !nativeFallbackRef.current) void NativePlayer.pause().catch(() => {});
       else audioRef.current?.pause();
     } else getEngine().pause();
   };
   const resumePlayback = () => {
     if (modeRef.current === 'stream') {
-      if (IS_NATIVE) void NativePlayer.play().catch(() => {});
-      else void audioRef.current?.play().catch(() => { /* ditangani onError */ });
+      if (IS_NATIVE && !nativeFallbackRef.current) {
+        void NativePlayer.play().catch(() => {});
+        /* Lanjut setelah jeda saat buffering: pasang lagi watchdog macet. */
+        if (!nativeProgressRef.current && currentRef.current.videoId) armNativeWatchdog(currentRef.current, loadSeqRef.current);
+      } else void audioRef.current?.play().catch(() => { /* ditangani onError */ });
     } else void getEngine().play();
   };
 
@@ -364,9 +374,21 @@ export default function App() {
       setStreamLoading(1);
       directRef.current = false;
       blobTriedRef.current = false;
+      nativeProgressRef.current = false;
+      nativeRetriedRef.current = false;
+      nativeFallbackRef.current = false;
+      window.clearTimeout(nativeWatchdogRef.current);
       /* Native: ExoPlayer memutar URL googlevideo langsung (streaming
          progresif + UA benar + notifikasi) — jalur Metrolist. */
       if (IS_NATIVE) {
+        /* Priming elemen audio di dalam gesture klik: jalur cadangan
+           per-potongan memutar lewat elemen ini, dan WebView menolak
+           play() async tanpa priming (pelajaran v16). */
+        if (audio && !unlockedRef.current) {
+          unlockedRef.current = true;
+          audio.src = SILENT_WAV;
+          void audio.play().then(() => audio.pause()).catch(() => { /* tetap lanjut */ });
+        }
         const prefetchNextNative = () => {
           const list = queueRef.current;
           const idx = list.findIndex((x) => x.id === t.id);
@@ -383,6 +405,7 @@ export default function App() {
               await NativePlayer.load({ url: direct, ua: ua || '', title: t.title, artist: t.artist, artwork: t.thumb ? upgradeThumb(t.thumb) : '' });
               if (loadSeqRef.current !== seq) return;
               if (!playingRef.current) void NativePlayer.pause().catch(() => {});
+              armNativeWatchdog(t, seq);
               prefetchNextNative();
             } catch {
               if (loadSeqRef.current === seq) { setStreamLoading(0); skipAfterFailure('player native gagal'); }
@@ -457,8 +480,23 @@ export default function App() {
     }
   };
 
+  /* Watchdog macet ExoPlayer: 9 detik tanpa posisi bergerak = stream
+     ditolak diam-diam (403/stall tanpa error event). Jatuh ke unduhan
+     per-potongan ≤1 MiB yang terbukti dilayani googlevideo. */
+  const armNativeWatchdog = (t: Track, seq: number) => {
+    window.clearTimeout(nativeWatchdogRef.current);
+    nativeWatchdogRef.current = window.setTimeout(() => {
+      if (loadSeqRef.current !== seq || modeRef.current !== 'stream') return;
+      if (nativeProgressRef.current || nativeFallbackRef.current || !playingRef.current) return;
+      void NativePlayer.stop().catch(() => {});
+      void nativeBlobFallback(t, seq);
+    }, 9000);
+  };
+
   const nativeBlobFallback = async (t: Track, seq: number) => {
     blobTriedRef.current = true;
+    nativeFallbackRef.current = true;
+    window.clearTimeout(nativeWatchdogRef.current);
     const audio = audioRef.current;
     if (!audio || !t.videoId) return;
     setStreamLoading(1);
@@ -493,7 +531,7 @@ export default function App() {
   const onStreamError = () => {
     if (modeRef.current !== 'stream') return;
     if (IS_NATIVE) {
-      if (!blobTriedRef.current && current.videoId) { void nativeBlobFallback(current, ++loadSeqRef.current); return; }
+      if (!nativeFallbackRef.current && current.videoId) { void NativePlayer.stop().catch(() => {}); void nativeBlobFallback(current, ++loadSeqRef.current); return; }
       skipAfterFailure(directReason || 'stream terputus');
       return;
     }
@@ -570,7 +608,7 @@ export default function App() {
 
   const seekTo = (sec: number) => {
     setPos(sec);
-    if (modeRef.current === 'stream' && IS_NATIVE) {
+    if (modeRef.current === 'stream' && IS_NATIVE && !nativeFallbackRef.current) {
       void NativePlayer.seekTo({ ms: Math.round(sec * 1000) }).catch(() => {});
     } else if (modeRef.current === 'stream' && audioRef.current) {
       try { audioRef.current.currentTime = sec; } catch { /* abaikan */ }
@@ -653,34 +691,43 @@ export default function App() {
     const handles: { remove: () => Promise<void> }[] = [];
     void (async () => {
       handles.push(await NativePlayer.addListener('position', (e) => {
-        if (!alive || modeRef.current !== 'stream') return;
+        if (!alive || modeRef.current !== 'stream' || nativeFallbackRef.current) return;
+        if (e.posMs > 0) { nativeProgressRef.current = true; window.clearTimeout(nativeWatchdogRef.current); }
         setPos(e.posMs / 1000);
         if (e.durMs > 0) setDuration(e.durMs / 1000);
         if (!e.buffering) setStreamLoading(0);
       }));
       handles.push(await NativePlayer.addListener('state', (e) => {
-        if (!alive || modeRef.current !== 'stream') return;
-        if (e.isPlaying) { failCountRef.current = 0; setPlayNotice(''); setStreamLoading(0); }
+        if (!alive || modeRef.current !== 'stream' || nativeFallbackRef.current) return;
+        if (e.isPlaying) { nativeProgressRef.current = true; window.clearTimeout(nativeWatchdogRef.current); failCountRef.current = 0; setPlayNotice(''); setStreamLoading(0); }
         setPlaying(e.isPlaying);
         playingRef.current = e.isPlaying;
       }));
       handles.push(await NativePlayer.addListener('ended', () => {
-        if (alive && modeRef.current === 'stream') stepRef.current(1, true);
+        if (alive && modeRef.current === 'stream' && !nativeFallbackRef.current) stepRef.current(1, true);
       }));
       handles.push(await NativePlayer.addListener('error', (e) => {
-        if (!alive || modeRef.current !== 'stream') return;
+        if (!alive || modeRef.current !== 'stream' || nativeFallbackRef.current) return;
         const t = currentRef.current;
-        if (!blobTriedRef.current && t?.videoId) {
+        if (!nativeRetriedRef.current && t?.videoId) {
           /* URL mungkin kedaluwarsa/ditolak: resolve ulang segar sekali. */
-          blobTriedRef.current = true;
+          nativeRetriedRef.current = true;
+          nativeProgressRef.current = false;
           const seq = ++loadSeqRef.current;
           void resolveDirectStream(t.videoId, true).then(async ({ url, ua }) => {
             if (loadSeqRef.current !== seq) return;
-            if (!url) { skipAfterFailure(e.message || 'stream error'); return; }
+            if (!url) { void nativeBlobFallback(t, seq); return; }
             try {
               await NativePlayer.load({ url, ua: ua || '', title: t.title, artist: t.artist, artwork: t.thumb ? upgradeThumb(t.thumb) : '' });
-            } catch { skipAfterFailure(e.message || 'stream error'); }
-          }).catch(() => skipAfterFailure(e.message || 'stream error'));
+              if (loadSeqRef.current === seq) armNativeWatchdog(t, seq);
+            } catch { void nativeBlobFallback(t, seq); }
+          }).catch(() => { void nativeBlobFallback(t, seq); });
+          return;
+        }
+        if (t?.videoId) {
+          /* Error kedua: streaming langsung ditolak — unduh per potongan. */
+          void NativePlayer.stop().catch(() => {});
+          void nativeBlobFallback(t, ++loadSeqRef.current);
           return;
         }
         skipAfterFailure(e.message || 'stream error');
@@ -1118,9 +1165,12 @@ export default function App() {
             )}
           </main>
 
+          {/* Scrim: konten tidak lagi mengintip di belakang nav/mini-player */}
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[5] h-48 bg-gradient-to-t from-bg via-bg/85 to-transparent" aria-hidden />
+
           {(!IS_NATIVE || current.videoId) && miniPlayer}
 
-          <nav className="safe-bottom absolute inset-x-0 bottom-0 px-4 pb-3">
+          <nav className="safe-bottom absolute inset-x-0 bottom-0 z-10 px-4 pb-3">
             <div className="clay flex items-center justify-around rounded-[28px] px-2 py-1.5">
             {navBtn('home', 'home', 'Beranda')}
             {navBtn('search', 'search', 'Cari')}

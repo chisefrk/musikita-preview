@@ -67,7 +67,18 @@ public class MusikitaPlayerPlugin extends Plugin {
         public void onPlayerError(PlaybackException error) {
             JSObject data = new JSObject();
             data.put("code", error.errorCode);
-            data.put("message", error.getMessage() != null ? error.getMessage() : "playback error");
+            String msg = error.getMessage() != null ? error.getMessage() : "playback error";
+            Throwable cause = error.getCause();
+            while (cause != null) {
+                if (cause instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
+                    int rc = ((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) cause).responseCode;
+                    msg = msg + " HTTP " + rc;
+                    data.put("httpCode", rc);
+                    break;
+                }
+                cause = cause.getCause();
+            }
+            data.put("message", msg);
             notifyListeners("error", data);
         }
     };
