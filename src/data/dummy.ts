@@ -11,6 +11,9 @@ export interface Track {
   hue: number // cover gradient base hue
   genre: string
   liked?: boolean
+  /* Real YouTube Music tracks carry these; dummy tracks leave them unset. */
+  videoId?: string
+  thumb?: string
 }
 
 export interface Album {

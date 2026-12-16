@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { albums, albumTracks, coverGradient, genres, lyrics, lyricsByTrack, playlists, tracks, type Album, type Track } from './data/dummy';
+import { albums, albumTracks, coverGradient, lyrics, lyricsByTrack, tracks, type Track } from './data/dummy';
 import { GenerativeEngine } from './audio/engine';
+import { CATEGORIES, CATEGORY_QUERIES, FOR_YOU_QUERY, streamUrl, upgradeThumb, ytSearch } from './data/yt';
 
 type Tab = 'home' | 'search' | 'library' | 'profile';
 type View = 'tabs' | 'album' | 'player';
@@ -62,8 +63,34 @@ function Artwork({ hue, title, size, radius = 16, big = false }: { hue: number; 
   );
 }
 
-function Cover({ hue, title, size = 48, radius = 12 }: { hue: number; title: string; size?: number; radius?: number }) {
-  return <Artwork hue={hue} title={title} size={size} radius={radius} />;
+/* Real artwork when the track has a thumbnail; gradient-initial fallback on error. */
+function TrackArt({ t, size = 48, radius = 12, big = false }: { t: Track; size?: number; radius?: number; big?: boolean }) {
+  const [err, setErr] = useState(false);
+  if (t.thumb && !err) {
+    return (
+      <img
+        src={big ? upgradeThumb(t.thumb) : t.thumb}
+        alt=""
+        loading="lazy"
+        onError={() => setErr(true)}
+        className="shrink-0 object-cover shadow-2xl"
+        style={{ width: `min(${size}px, 100%)`, aspectRatio: '1', borderRadius: radius }}
+      />
+    );
+  }
+  return <Artwork hue={t.hue} title={t.title} size={size} radius={radius} big={big} />;
+}
+
+function SkeletonRow() {
+  return (
+    <div className="flex min-h-[60px] items-center gap-3 rounded-[20px] px-3 py-2" aria-hidden>
+      <div className="h-12 w-12 shrink-0 animate-pulse rounded-xl bg-surface-3" />
+      <div className="flex-1 space-y-2">
+        <div className="h-3.5 w-2/3 animate-pulse rounded-full bg-surface-3" />
+        <div className="h-3 w-1/3 animate-pulse rounded-full bg-surface-3" />
+      </div>
+    </div>
+  );
 }
 
 /* Thin seek bar with knob — click or drag to seek. */
@@ -181,18 +208,18 @@ function MenuItem({ label, onClick, danger = false }: { label: string; onClick: 
   );
 }
 
-function TrackRow({ t, active, onPlay }: { t: Track; active: boolean; onPlay: (t: Track) => void }) {
+function TrackRow({ t, active, liked = false, onPlay }: { t: Track; active: boolean; liked?: boolean; onPlay: (t: Track) => void }) {
   return (
     <button
       onClick={() => onPlay(t)}
       className={`flex min-h-[60px] w-full items-center gap-3 rounded-[20px] px-3 py-2 text-left transition-all duration-200 active:scale-[0.99] ${active ? 'clay-inset' : 'clay-soft'}`}
     >
-      <Cover hue={t.hue} title={t.title} />
+      <TrackArt t={t} />
       <span className="min-w-0 flex-1">
         <span className={`block truncate text-[15px] font-medium ${active ? 'text-primary' : 'text-on'}`}>{t.title}</span>
-        <span className="block truncate text-[13px] text-on-variant">{t.artist}</span>
+        <span className="block truncate text-[13px] text-on-variant">{t.artist}{t.duration ? ` · ${t.duration}` : ''}</span>
       </span>
-      {t.liked && <Icon name="heart" size={16} className="text-accent" />}
+      {liked && <Icon name="heart" size={16} className="text-accent" />}
       <span className="text-[13px] text-on-variant">{t.duration}</span>
     </button>
   );
@@ -202,18 +229,37 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('home');
   const [light, setLight] = useState(false);
   const [view, setView] = useState<View>('tabs');
-  const [albumId, setAlbumId] = useState('a1');
+  const [albumView, setAlbumView] = useState<{ title: string; artist: string; hue: number; thumb?: string; list: Track[] } | null>(null);
   const [playerFrom, setPlayerFrom] = useState<'tabs' | 'album'>('tabs');
   const [queue, setQueue] = useState<Track[]>(() => albumTracks('Rumah Paling Jauh'));
   const [current, setCurrent] = useState<Track>(tracks[0]);
   const [playing, setPlaying] = useState(false);
   const [pos, setPos] = useState(20);
+  const [duration, setDuration] = useState(tracks[0].seconds);
   const [shuffle, setShuffle] = useState(false);
   /* Proper shuffle: a shuffled play order played through without repeats,
      plus a history stack so Prev returns to what actually played. */
   const [shuffleOrder, setShuffleOrder] = useState<string[]>([]);
   const [history, setHistory] = useState<string[]>([]);
-  const [liked, setLiked] = useState<Record<string, boolean>>({ t1: true, t3: true, t10: true });
+  const [likedStore, setLikedStore] = useState<Record<string, Track>>(() => {
+    try {
+      const raw = localStorage.getItem('musikita-likes');
+      if (raw) return JSON.parse(raw) as Record<string, Track>;
+    } catch { /* abaikan */ }
+    return {};
+  });
+  const liked: Record<string, boolean> = useMemo(() => {
+    const m: Record<string, boolean> = {};
+    for (const id of Object.keys(likedStore)) m[id] = true;
+    return m;
+  }, [likedStore]);
+  const [recents, setRecents] = useState<Track[]>(() => {
+    try {
+      const raw = localStorage.getItem('musikita-recents');
+      if (raw) return JSON.parse(raw) as Track[];
+    } catch { /* abaikan */ }
+    return [];
+  });
   const [albumLiked, setAlbumLiked] = useState<Record<string, boolean>>({});
   const [albumDl, setAlbumDl] = useState<Record<string, boolean>>({});
   const [showLyrics, setShowLyrics] = useState(false);
@@ -223,7 +269,21 @@ export default function App() {
   const [query, setQuery] = useState('');
   const [homeGenre, setHomeGenre] = useState('Semua');
   const [theme, setTheme] = useState<'clay' | 'material'>(() => (typeof localStorage !== 'undefined' && localStorage.getItem('musikita-theme') === 'material' ? 'material' : 'clay'));
-  const homeTracks = homeGenre === 'Semua' ? tracks : tracks.filter((t) => t.genre === homeGenre);
+  /* Real-data state */
+  const [demoMode, setDemoMode] = useState(false);
+  const [streamFallback, setStreamFallback] = useState(false);
+  const [homeData, setHomeData] = useState<Record<string, Track[]>>({});
+  const [homeLoading, setHomeLoading] = useState(true);
+  const [forYou, setForYou] = useState<Track[]>([]);
+  const [forYouLoading, setForYouLoading] = useState(true);
+  const [searchResults, setSearchResults] = useState<Track[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const homeCacheRef = useRef<Record<string, Track[]>>({});
+  const playedRef = useRef(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const modeRef = useRef<'stream' | 'engine'>('engine');
+  const demoTracks = homeGenre === 'Semua' ? tracks : tracks.filter((t) => t.genre === homeGenre);
+  const homeTracks = demoMode ? demoTracks : (homeData[homeGenre] ?? []);
 
   /* Generative audio: pressing play produces real (synthesized) sound. */
   const engineRef = useRef<GenerativeEngine | null>(null);
@@ -246,12 +306,53 @@ export default function App() {
     try { localStorage.setItem('musikita-theme', theme); } catch { /* abaikan */ }
   }, [theme]);
 
+  const pausePlayback = () => {
+    if (modeRef.current === 'stream') audioRef.current?.pause();
+    else getEngine().pause();
+  };
+  const resumePlayback = () => {
+    if (modeRef.current === 'stream') void audioRef.current?.play().catch(() => { /* ditangani onError */ });
+    else void getEngine().play();
+  };
+
   const startTrack = (t: Track) => {
     setCurrent(t);
     setPos(0);
+    setDuration(t.seconds || 0);
     setPlaying(true);
+    setStreamFallback(false);
+    playedRef.current = true;
     loadedIdRef.current = t.id;
-    getEngine().load(t, true);
+    /* Riwayat putar (Putar lagi) */
+    setRecents((prev) => {
+      const next = [t, ...prev.filter((x) => x.id !== t.id)].slice(0, 20);
+      try { localStorage.setItem('musikita-recents', JSON.stringify(next)); } catch { /* abaikan */ }
+      return next;
+    });
+    const audio = audioRef.current;
+    if (t.videoId && !demoMode && audio) {
+      modeRef.current = 'stream';
+      getEngine().pause();
+      audio.src = streamUrl(t.videoId);
+      audio.currentTime = 0;
+      void audio.play().catch(() => { /* error event → fallback */ });
+    } else {
+      modeRef.current = 'engine';
+      if (audio) { audio.pause(); audio.removeAttribute('src'); }
+      getEngine().load(t, true);
+    }
+  };
+
+  const onStreamError = () => {
+    /* Stream gagal: lanjutkan lagu yang sama dengan mesin generatif. */
+    if (modeRef.current !== 'stream') return;
+    modeRef.current = 'engine';
+    setStreamFallback(true);
+    const audio = audioRef.current;
+    if (audio) { audio.pause(); audio.removeAttribute('src'); }
+    loadedIdRef.current = current.id;
+    getEngine().load(current, playing);
+    if (playing) setPlaying(true);
   };
 
   const shuffledIds = (list: Track[], firstId: string) => {
@@ -264,7 +365,7 @@ export default function App() {
   };
 
   const playTrack = (t: Track, q?: Track[]) => {
-    const list = q && q.length ? q : albumTracks(t.album).length ? albumTracks(t.album) : tracks;
+    const list = q && q.length ? q : t.videoId ? [t] : albumTracks(t.album).length ? albumTracks(t.album) : tracks;
     setQueue(list);
     setHistory([]);
     if (shuffle) setShuffleOrder(shuffledIds(list, t.id));
@@ -279,24 +380,26 @@ export default function App() {
   };
 
   const togglePlay = () => {
-    const eng = getEngine();
     if (playing) {
-      eng.pause();
+      pausePlayback();
       setPlaying(false);
       return;
     }
     if (loadedIdRef.current !== current.id) {
-      loadedIdRef.current = current.id;
-      eng.load(current, true);
-    } else {
-      void eng.play();
+      startTrack(current);
+      return;
     }
+    resumePlayback();
     setPlaying(true);
   };
 
   const seekTo = (sec: number) => {
     setPos(sec);
-    getEngine().seek(sec);
+    if (modeRef.current === 'stream' && audioRef.current) {
+      try { audioRef.current.currentTime = sec; } catch { /* abaikan */ }
+    } else {
+      getEngine().seek(sec);
+    }
   };
 
   const step = (dir: 1 | -1, auto = false) => {
@@ -304,7 +407,7 @@ export default function App() {
     if (auto && dir === 1 && repeatRef.current === 'one') {
       seekTo(0);
       setPlaying(true);
-      void getEngine().play();
+      resumePlayback();
       return;
     }
     if (dir === -1 && !auto && pos > 3) { seekTo(0); return; }
@@ -324,14 +427,14 @@ export default function App() {
     }
     /* Next */
     if (shuffle) {
-      if (queue.length === 1) { seekTo(0); setPlaying(true); void getEngine().play(); return; }
+      if (queue.length === 1) { seekTo(0); setPlaying(true); resumePlayback(); return; }
       const order = shuffleOrder.length === queue.length ? shuffleOrder : shuffledIds(queue, current.id);
       const idx = order.indexOf(current.id);
       let nextId = idx >= 0 ? order[idx + 1] : undefined;
       if (!nextId) {
         /* Order exhausted: stop (repeat off) or reshuffle a fresh round. */
         if (auto && repeatRef.current === 'off') {
-          getEngine().pause();
+          pausePlayback();
           setPlaying(false);
           seekTo(0);
           return;
@@ -350,7 +453,7 @@ export default function App() {
     }
     const i = queue.findIndex((t) => t.id === current.id);
     if (auto && repeatRef.current === 'off' && i === queue.length - 1) {
-      getEngine().pause();
+      pausePlayback();
       setPlaying(false);
       seekTo(0);
       return;
@@ -369,6 +472,7 @@ export default function App() {
   useEffect(() => {
     if (!playing) return;
     const id = window.setInterval(() => {
+      if (modeRef.current === 'stream') return; // posisi dari event timeupdate
       if (audioOk) setPos(getEngine().getPos());
       else setPos((p) => p + 0.25);
     }, 250);
@@ -377,8 +481,75 @@ export default function App() {
   }, [playing]);
 
   useEffect(() => {
-    if (!audioOk && pos >= current.seconds) stepRef.current(1, true);
+    if (!audioOk && modeRef.current === 'engine' && pos >= current.seconds) stepRef.current(1, true);
   }, [pos, current, audioOk]);
+
+  /* --- Data asli dari Kurokawa --- */
+  useEffect(() => {
+    let cancelled = false;
+    const loadCategory = async (cat: string) => {
+      if (homeCacheRef.current[cat]) {
+        setHomeData((m) => ({ ...m, [cat]: homeCacheRef.current[cat] }));
+        return homeCacheRef.current[cat];
+      }
+      const list = await ytSearch(CATEGORY_QUERIES[cat], cat === 'Semua' ? 'Pop' : cat);
+      homeCacheRef.current[cat] = list;
+      if (!cancelled) setHomeData((m) => ({ ...m, [cat]: list }));
+      return list;
+    };
+    (async () => {
+      setHomeLoading(true);
+      try {
+        const first = await loadCategory(homeGenre);
+        if (!cancelled && homeGenre === 'Semua' && first.length && !playedRef.current) {
+          setCurrent(first[0]);
+          setQueue(first);
+          setDuration(first[0].seconds || 0);
+          setPos(0);
+        }
+      } catch {
+        if (!cancelled) setDemoMode(true);
+      } finally {
+        if (!cancelled) setHomeLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [homeGenre]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      setForYouLoading(true);
+      try {
+        const list = await ytSearch(FOR_YOU_QUERY, 'Pop');
+        if (!cancelled) setForYou(list);
+      } catch {
+        if (!cancelled) setDemoMode(true);
+      } finally {
+        if (!cancelled) setForYouLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  /* Pencarian asli, debounce 500ms; kosong → lagu populer. */
+  useEffect(() => {
+    if (demoMode) return;
+    let cancelled = false;
+    const q = query.trim();
+    const id = window.setTimeout(async () => {
+      setSearchLoading(true);
+      try {
+        const list = q ? await ytSearch(q, 'Pop') : (homeCacheRef.current['Semua'] ?? (await ytSearch(CATEGORY_QUERIES['Semua'], 'Pop')));
+        if (!cancelled) setSearchResults(list);
+      } catch {
+        if (!cancelled) setDemoMode(true);
+      } finally {
+        if (!cancelled) setSearchLoading(false);
+      }
+    }, q ? 500 : 0);
+    return () => { cancelled = true; window.clearTimeout(id); };
+  }, [query, demoMode]);
 
   const togglePlayRef = useRef(togglePlay);
   togglePlayRef.current = togglePlay;
@@ -392,6 +563,7 @@ export default function App() {
       title: current.title,
       artist: current.artist,
       album: current.album,
+      artwork: current.thumb ? [{ src: upgradeThumb(current.thumb), sizes: '544x544', type: 'image/jpeg' }] : [],
     });
     navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
     navigator.mediaSession.setActionHandler('play', () => { if (!playing) togglePlayRef.current(); });
@@ -403,18 +575,41 @@ export default function App() {
   }, [current, playing]);
 
   const trackLyrics = lyricsByTrack[current.id] ?? lyrics;
-  const activeLyric = Math.min(trackLyrics.length - 1, Math.floor((pos / Math.max(1, current.seconds)) * trackLyrics.length));
-  const results = useMemo(
+  const activeLyric = Math.min(trackLyrics.length - 1, Math.floor((pos / Math.max(1, duration || current.seconds)) * trackLyrics.length));
+  const demoResults = useMemo(
     () => tracks.filter((t) => (t.title + t.artist + t.album).toLowerCase().includes(query.toLowerCase())),
     [query],
   );
-  const progress = Math.min(100, (pos / current.seconds) * 100);
-  const album: Album = albums.find((a) => a.id === albumId) ?? albums[0];
-  const albumList = albumTracks(album.title);
+  const results = demoMode ? demoResults : searchResults;
+  const progress = Math.min(100, (pos / Math.max(1, duration || current.seconds)) * 100);
+  const forYouTracks = demoMode ? homeTracks : forYou;
+  /* Koleksi Baru: album unik dari hasil kategori aktif (atau dummy di mode demo). */
+  const collections = useMemo(() => {
+    if (demoMode) {
+      return albums.map((a) => ({ key: a.id, title: a.title, artist: a.artist, hue: a.hue, thumb: undefined as string | undefined, list: albumTracks(a.title) }));
+    }
+    const seen = new Map<string, { key: string; title: string; artist: string; hue: number; thumb?: string; list: Track[] }>();
+    for (const t of homeTracks) {
+      const key = `${t.album}|${t.artist}`;
+      const ex = seen.get(key);
+      if (ex) ex.list.push(t);
+      else seen.set(key, { key, title: t.album, artist: t.artist, hue: t.hue, thumb: t.thumb, list: [t] });
+    }
+    return [...seen.values()].slice(0, 10);
+  }, [demoMode, homeTracks]);
+  const album = albumView ?? { title: albums[0].title, artist: albums[0].artist, hue: albums[0].hue, thumb: undefined as string | undefined, list: albumTracks(albums[0].title) };
+  const albumList = album.list;
+  const albumKey = `${album.title}|${album.artist}`;
 
-  const openAlbum = (id: string) => { setAlbumId(id); setView('album'); setMenu(null); };
+  const openAlbum = (c: { title: string; artist: string; hue: number; thumb?: string; list: Track[] }) => { setAlbumView(c); setView('album'); setMenu(null); };
   const openPlayer = () => { setPlayerFrom(view === 'album' ? 'album' : 'tabs'); setView('player'); setMenu(null); };
-  const toggleLike = (id: string) => setLiked((m) => ({ ...m, [id]: !m[id] }));
+  const toggleLike = (t: Track) => setLikedStore((m) => {
+    const next = { ...m };
+    if (next[t.id]) delete next[t.id];
+    else next[t.id] = t;
+    try { localStorage.setItem('musikita-likes', JSON.stringify(next)); } catch { /* abaikan */ }
+    return next;
+  });
 
   const navBtn = (id: Tab, icon: string, label: string) => (
     <button
@@ -436,14 +631,14 @@ export default function App() {
       <div className="clay-soft overflow-hidden rounded-[22px]">
         <div className="flex min-h-[58px] w-full items-center gap-3 px-3 py-2">
           <button onClick={openPlayer} className="flex min-w-0 flex-1 items-center gap-3 text-left" aria-label="Buka pemutar">
-            <Cover hue={current.hue} title={current.title} size={42} radius={9} />
+            <TrackArt t={current} size={42} radius={9} />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-medium text-on">{current.title}</span>
               <span className="block truncate text-[12px] text-on-variant">{current.artist}</span>
             </span>
           </button>
           <button
-            onClick={() => toggleLike(current.id)}
+            onClick={() => toggleLike(current)}
             aria-label={liked[current.id] ? 'Batal sukai' : 'Sukai'}
             className={`flex h-11 w-11 shrink-0 items-center justify-center transition-colors ${liked[current.id] ? 'text-[var(--accent)]' : 'text-neutral-300'}`}
           >
@@ -466,6 +661,14 @@ export default function App() {
 
   return (
     <div className="relative mx-auto flex h-dvh w-full max-w-[430px] flex-col overflow-hidden bg-bg shadow-2xl">
+      <audio
+        ref={audioRef}
+        preload="auto"
+        onTimeUpdate={(e) => { if (modeRef.current === 'stream') setPos(e.currentTarget.currentTime); }}
+        onLoadedMetadata={(e) => { if (modeRef.current === 'stream' && Number.isFinite(e.currentTarget.duration)) setDuration(e.currentTarget.duration); }}
+        onEnded={() => { if (modeRef.current === 'stream') stepRef.current(1, true); }}
+        onError={onStreamError}
+      />
       {/* ---------- TABS SHELL ---------- */}
       {view === 'tabs' && (
         <>
@@ -501,12 +704,17 @@ export default function App() {
           </header>
 
           <main className="no-scrollbar flex-1 overflow-y-auto px-5 pb-44 pt-2">
+            {demoMode && (
+              <p className="mb-4 rounded-2xl bg-surface-2 px-4 py-2.5 text-center text-[12.5px] text-on-variant" role="status">
+                Mode demo — server tidak terjangkau
+              </p>
+            )}
             {tab === 'home' && (
               <div className="space-y-7">
                 <section>
                   <h3 className="mb-3 text-[15px] font-semibold text-on">Pilih Kategori</h3>
                   <div className="no-scrollbar -mx-5 flex gap-2.5 overflow-x-auto px-5 pb-1">
-                    {['Semua', ...genres].map((g) => (
+                    {CATEGORIES.map((g) => (
                       <button
                         key={g}
                         onClick={() => setHomeGenre(g)}
@@ -526,65 +734,78 @@ export default function App() {
                     </button>
                   </div>
                   <div className="no-scrollbar -mx-5 flex gap-4 overflow-x-auto px-5 pb-1">
+                    {homeLoading && !demoMode && [0, 1, 2].map((i) => (
+                      <div key={i} className="w-[126px] shrink-0" aria-hidden>
+                        <div className="aspect-square animate-pulse rounded-[24px] bg-surface-3" />
+                        <div className="mt-2 h-3.5 w-4/5 animate-pulse rounded-full bg-surface-3" />
+                        <div className="mt-1.5 h-3 w-3/5 animate-pulse rounded-full bg-surface-3" />
+                      </div>
+                    ))}
                     {homeTracks.map((t) => (
                       <button key={t.id} onClick={() => playTrack(t, homeTracks)} className="w-[126px] shrink-0 text-left transition-transform active:scale-95" aria-label={`Putar ${t.title}`}>
                         <span className={`block rounded-[24px] p-1.5 ${current.id === t.id ? 'clay-inset' : 'clay-soft'}`}>
-                          <Artwork hue={t.hue} title={t.title} size={114} radius={18} />
+                          <TrackArt t={t} size={114} radius={18} />
                         </span>
                         <span className={`mt-2 block truncate text-[13.5px] font-medium ${current.id === t.id ? 'text-[var(--accent)]' : 'text-on'}`}>{t.title}</span>
                         <span className="block truncate text-[12px] text-on-variant">{t.artist}</span>
                       </button>
                     ))}
-                    {homeTracks.length === 0 && <p className="py-6 text-sm text-on-variant">Belum ada lagu contoh di kategori ini.</p>}
+                    {!homeLoading && homeTracks.length === 0 && <p className="py-6 text-sm text-on-variant">Belum ada lagu di kategori ini.</p>}
                   </div>
                 </section>
                 <section>
                   <h3 className="mb-3 text-[15px] font-semibold text-on">Koleksi Baru</h3>
                   <div className="no-scrollbar -mx-5 flex gap-4 overflow-x-auto px-5 pb-1">
-                    {albums.map((a) => (
+                    {collections.map((a) => (
                       <button
-                        key={a.id}
-                        onClick={() => openAlbum(a.id)}
+                        key={a.key}
+                        onClick={() => openAlbum(a)}
                         className="clay-soft relative h-[148px] w-[238px] shrink-0 overflow-hidden rounded-[26px] text-left transition-transform active:scale-[0.98]"
                         aria-label={`Buka album ${a.title}`}
                       >
                         <span className="absolute inset-0" style={{ background: coverGradient(a.hue) }} aria-hidden />
+                        {a.thumb && <img src={upgradeThumb(a.thumb)} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" aria-hidden />}
                         <span className="absolute inset-0 bg-gradient-to-r from-black/55 via-black/25 to-transparent" aria-hidden />
                         <span className="relative flex h-full flex-col justify-end p-4">
                           <span className="font-display text-[19px] leading-tight text-white">{a.title}</span>
-                          <span className="mt-0.5 text-[12px] text-on/75">{a.artist} · Jelajahi {a.trackCount} lagu</span>
+                          <span className="mt-0.5 text-[12px] text-white/75">{a.artist} · Jelajahi {a.list.length} lagu</span>
                           <span className="clay-lime mt-2.5 flex h-8 w-8 items-center justify-center rounded-full">
                             <Icon name="chevDown" size={15} className="-rotate-90" />
                           </span>
                         </span>
                       </button>
                     ))}
+                    {!homeLoading && collections.length === 0 && <p className="py-6 text-sm text-on-variant">Koleksi belum tersedia.</p>}
                   </div>
                 </section>
-                <section>
-                  <h3 className="mb-3 text-[15px] font-semibold text-on">Putar lagi</h3>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    {tracks.slice(0, 4).map((t) => (
-                      <button
-                        key={t.id}
-                        onClick={() => playTrack(t)}
-                        className={`flex min-h-[60px] items-center gap-2.5 rounded-[20px] p-2 text-left transition-all active:scale-[0.98] ${current.id === t.id ? 'clay-inset' : 'clay-soft'}`}
-                      >
-                        <Cover hue={t.hue} title={t.title} size={42} radius={13} />
-                        <span className="min-w-0">
-                          <span className={`block truncate text-[13px] font-medium leading-tight ${current.id === t.id ? 'text-[var(--accent)]' : 'text-on'}`}>{t.title}</span>
-                          <span className="block truncate text-[12px] text-on-variant">{t.artist}</span>
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </section>
+                {recents.length > 0 && (
+                  <section>
+                    <h3 className="mb-3 text-[15px] font-semibold text-on">Putar lagi</h3>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      {recents.slice(0, 4).map((t) => (
+                        <button
+                          key={t.id}
+                          onClick={() => playTrack(t, recents)}
+                          className={`flex min-h-[60px] items-center gap-2.5 rounded-[20px] p-2 text-left transition-all active:scale-[0.98] ${current.id === t.id ? 'clay-inset' : 'clay-soft'}`}
+                        >
+                          <TrackArt t={t} size={42} radius={13} />
+                          <span className="min-w-0">
+                            <span className={`block truncate text-[13px] font-medium leading-tight ${current.id === t.id ? 'text-[var(--accent)]' : 'text-on'}`}>{t.title}</span>
+                            <span className="block truncate text-[12px] text-on-variant">{t.artist}</span>
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
                 <section>
                   <h3 className="mb-2 text-[15px] font-semibold text-on">Lagu untukmu</h3>
                   <div className="space-y-2">
-                    {homeTracks.map((t) => (
-                      <TrackRow key={t.id} t={t} active={current.id === t.id} onPlay={(tr) => playTrack(tr, homeTracks)} />
+                    {forYouLoading && !demoMode && [0, 1, 2].map((i) => <SkeletonRow key={i} />)}
+                    {forYouTracks.map((t) => (
+                      <TrackRow key={t.id} t={t} active={current.id === t.id} liked={!!liked[t.id]} onPlay={(tr) => playTrack(tr, forYouTracks)} />
                     ))}
+                    {!forYouLoading && forYouTracks.length === 0 && <p className="py-6 text-sm text-on-variant">Rekomendasi belum tersedia.</p>}
                   </div>
                 </section>
               </div>
@@ -603,20 +824,24 @@ export default function App() {
                   />
                 </div>
                 <div>
-                  <h3 className="mb-3 font-semibold">Jelajahi genre</h3>
+                  <h3 className="mb-3 font-semibold">Jelajahi kategori</h3>
                   <div className="flex flex-wrap gap-2">
-                    {genres.map((g) => (
-                      <button key={g} onClick={() => setQuery('')} className="min-h-[44px] rounded-full bg-primary-container px-4 text-sm font-medium text-on-primary-container transition-colors duration-200 hover:opacity-90">
+                    {CATEGORIES.filter((g) => g !== 'Semua').map((g) => (
+                      <button key={g} onClick={() => setQuery(CATEGORY_QUERIES[g])} className="min-h-[44px] rounded-full bg-primary-container px-4 text-sm font-medium text-on-primary-container transition-colors duration-200 hover:opacity-90">
                         {g}
                       </button>
                     ))}
                   </div>
                 </div>
-                <div className="space-y-1">
-                  {results.map((t) => (
-                    <TrackRow key={t.id} t={t} active={current.id === t.id} onPlay={(tr) => playTrack(tr)} />
-                  ))}
-                  {results.length === 0 && <p className="py-8 text-center text-sm text-on-variant">Tidak ketemu di data contoh ini. Coba kata lain.</p>}
+                <div>
+                  <h3 className="mb-2 font-semibold">{query.trim() ? 'Hasil pencarian' : 'Lagu populer'}</h3>
+                  <div className="space-y-1">
+                    {searchLoading && !demoMode && [0, 1, 2, 3].map((i) => <SkeletonRow key={i} />)}
+                    {results.map((t) => (
+                      <TrackRow key={t.id} t={t} active={current.id === t.id} liked={!!liked[t.id]} onPlay={(tr) => playTrack(tr, results)} />
+                    ))}
+                    {!searchLoading && results.length === 0 && <p className="py-8 text-center text-sm text-on-variant">Tidak ketemu. Coba kata lain.</p>}
+                  </div>
                 </div>
               </div>
             )}
@@ -625,35 +850,21 @@ export default function App() {
               <div className="space-y-6">
                 <div>
                   <h2 className="mb-2 text-lg font-semibold">Pustaka kamu</h2>
+                  <h3 className="mb-2 font-semibold">Lagu disukai</h3>
                   <div className="space-y-1">
-                    {playlists.map((p) => (
-                      <button key={p.id} onClick={() => playTrack(tracks[0])} className="flex min-h-[64px] w-full items-center gap-3 rounded-2xl px-3 py-2 text-left transition-colors duration-200 hover:bg-surface-2">
-                        <Cover hue={p.hue} title={p.title} size={56} radius={14} />
-                        <span className="flex-1">
-                          <span className="block text-[15px] font-medium">{p.title}</span>
-                          <span className="block text-[13px] text-on-variant">{p.desc} · {p.count} lagu</span>
-                        </span>
-                        <Icon name="chevDown" size={20} className="-rotate-90 text-on-variant" />
-                      </button>
+                    {Object.values(likedStore).map((t) => (
+                      <TrackRow key={t.id} t={t} active={current.id === t.id} liked onPlay={(tr) => playTrack(tr, Object.values(likedStore))} />
                     ))}
+                    {Object.keys(likedStore).length === 0 && <p className="py-4 text-sm text-on-variant">Belum ada lagu disukai. Ketuk ikon hati di pemutar untuk menyukai lagu.</p>}
                   </div>
-                  <button className="mt-3 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-surface-2 text-sm font-medium text-on transition-colors duration-200 hover:bg-surface-3">
-                    <Icon name="plus" size={18} /> Playlist baru
-                  </button>
                 </div>
                 <div>
-                  <h3 className="mb-2 font-semibold">Album kamu</h3>
+                  <h3 className="mb-2 font-semibold">Terakhir diputar</h3>
                   <div className="space-y-1">
-                    {albums.map((a) => (
-                      <button key={a.id} onClick={() => openAlbum(a.id)} className="flex min-h-[64px] w-full items-center gap-3 rounded-2xl px-3 py-2 text-left transition-colors duration-200 hover:bg-surface-2">
-                        <Cover hue={a.hue} title={a.title} size={56} radius={14} />
-                        <span className="flex-1">
-                          <span className="block text-[15px] font-medium">{a.title}</span>
-                          <span className="block text-[13px] text-on-variant">{a.artist} · {albumTracks(a.title).length} lagu</span>
-                        </span>
-                        <Icon name="chevDown" size={20} className="-rotate-90 text-on-variant" />
-                      </button>
+                    {recents.map((t) => (
+                      <TrackRow key={t.id} t={t} active={current.id === t.id} liked={!!liked[t.id]} onPlay={(tr) => playTrack(tr, recents)} />
                     ))}
+                    {recents.length === 0 && <p className="py-4 text-sm text-on-variant">Belum ada riwayat putar.</p>}
                   </div>
                 </div>
               </div>
@@ -713,30 +924,34 @@ export default function App() {
               <MenuCard className="absolute right-4 top-16">
                 <MenuItem label="Putar semua" onClick={() => { if (albumList[0]) playTrack(albumList[0], albumList); setMenu(null); }} />
                 <MenuItem label="Acak putar" onClick={() => { setShuffle(true); if (albumList.length) playTrack(albumList[Math.floor(Math.random() * albumList.length)], albumList); setMenu(null); }} />
-                <MenuItem label={albumLiked[album.id] ? 'Batal sukai album' : 'Sukai album'} onClick={() => { setAlbumLiked((m) => ({ ...m, [album.id]: !m[album.id] })); setMenu(null); }} />
+                <MenuItem label={albumLiked[albumKey] ? 'Batal sukai album' : 'Sukai album'} onClick={() => { setAlbumLiked((m) => ({ ...m, [albumKey]: !m[albumKey] })); setMenu(null); }} />
               </MenuCard>
             )}
           </header>
 
           <div className="flex items-center justify-center gap-6 px-6 pb-2 pt-4">
             <button
-              onClick={() => setAlbumLiked((m) => ({ ...m, [album.id]: !m[album.id] }))}
-              aria-label={albumLiked[album.id] ? 'Batal sukai album' : 'Sukai album'}
-              aria-pressed={!!albumLiked[album.id]}
-              className={`flex h-11 w-11 items-center justify-center rounded-full transition-all active:scale-90 ${albumLiked[album.id] ? 'clay-inset text-[var(--accent)]' : 'clay text-neutral-300'}`}
+              onClick={() => setAlbumLiked((m) => ({ ...m, [albumKey]: !m[albumKey] }))}
+              aria-label={albumLiked[albumKey] ? 'Batal sukai album' : 'Sukai album'}
+              aria-pressed={!!albumLiked[albumKey]}
+              className={`flex h-11 w-11 items-center justify-center rounded-full transition-all active:scale-90 ${albumLiked[albumKey] ? 'clay-inset text-[var(--accent)]' : 'clay text-neutral-300'}`}
             >
               <Icon name="heart" size={19} />
             </button>
             <div className="clay-soft w-[120px] rounded-[22px] p-1.5">
-              <Artwork hue={album.hue} title={album.title} size={108} radius={16} />
+              {album.thumb ? (
+                <img src={upgradeThumb(album.thumb)} alt="" className="w-full rounded-2xl object-cover shadow-2xl" style={{ aspectRatio: '1' }} />
+              ) : (
+                <Artwork hue={album.hue} title={album.title} size={108} radius={16} />
+              )}
             </div>
             <button
-              onClick={() => setAlbumDl((m) => ({ ...m, [album.id]: !m[album.id] }))}
-              aria-label={albumDl[album.id] ? 'Hapus unduhan album' : 'Unduh album'}
-              aria-pressed={!!albumDl[album.id]}
-              className={`flex h-11 w-11 items-center justify-center rounded-full transition-all active:scale-90 ${albumDl[album.id] ? 'clay-inset text-[var(--accent)]' : 'clay text-neutral-300'}`}
+              onClick={() => setAlbumDl((m) => ({ ...m, [albumKey]: !m[albumKey] }))}
+              aria-label={albumDl[albumKey] ? 'Hapus unduhan album' : 'Unduh album'}
+              aria-pressed={!!albumDl[albumKey]}
+              className={`flex h-11 w-11 items-center justify-center rounded-full transition-all active:scale-90 ${albumDl[albumKey] ? 'clay-inset text-[var(--accent)]' : 'clay text-neutral-300'}`}
             >
-              <Icon name={albumDl[album.id] ? 'check' : 'download'} size={19} />
+              <Icon name={albumDl[albumKey] ? 'check' : 'download'} size={19} />
             </button>
           </div>
 
@@ -769,7 +984,7 @@ export default function App() {
                       <MenuCard className="absolute right-2 top-full">
                         <MenuItem label="Putar" onClick={() => { playTrack(t, albumList); setMenu(null); }} />
                         <MenuItem label="Putar & buka pemutar" onClick={() => { playTrack(t, albumList); setMenu(null); setPlayerFrom('album'); setView('player'); }} />
-                        <MenuItem label={liked[t.id] ? 'Batal sukai' : 'Sukai'} onClick={() => { toggleLike(t.id); setMenu(null); }} />
+                        <MenuItem label={liked[t.id] ? 'Batal sukai' : 'Sukai'} onClick={() => { toggleLike(t); setMenu(null); }} />
                       </MenuCard>
                     )}
                   </li>
@@ -783,13 +998,13 @@ export default function App() {
             <div className="clay-soft overflow-hidden rounded-[22px]">
               <div className="flex min-h-[58px] w-full items-center gap-3 px-3 py-2">
                 <button onClick={openPlayer} className="flex min-w-0 flex-1 items-center gap-3 text-left" aria-label="Buka pemutar">
-                  <Cover hue={current.hue} title={current.title} size={42} radius={9} />
+                  <TrackArt t={current} size={42} radius={9} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium text-on">{current.title}</span>
                     <span className="block truncate text-[12px] text-on-variant">{current.artist}</span>
                   </span>
                 </button>
-                <button onClick={() => toggleLike(current.id)} aria-label={liked[current.id] ? 'Batal sukai' : 'Sukai'} className={`flex h-11 w-11 shrink-0 items-center justify-center ${liked[current.id] ? 'text-[var(--accent)]' : 'text-neutral-300'}`}>
+                <button onClick={() => toggleLike(current)} aria-label={liked[current.id] ? 'Batal sukai' : 'Sukai'} className={`flex h-11 w-11 shrink-0 items-center justify-center ${liked[current.id] ? 'text-[var(--accent)]' : 'text-neutral-300'}`}>
                   <Icon name="heart" size={20} />
                 </button>
                 <button onClick={togglePlay} aria-label={playing ? 'Jeda' : 'Putar'} className="flex h-11 w-11 shrink-0 items-center justify-center text-on transition-transform active:scale-90">
@@ -817,8 +1032,8 @@ export default function App() {
             </button>
             {menu?.kind === 'player' && (
               <MenuCard className="absolute right-0 top-12">
-                <MenuItem label="Lihat album" onClick={() => { const a = albums.find((x) => x.title === current.album); if (a) openAlbum(a.id); }} />
-                <MenuItem label={liked[current.id] ? 'Batal sukai' : 'Sukai'} onClick={() => { toggleLike(current.id); setMenu(null); }} />
+                <MenuItem label="Lihat album" onClick={() => openAlbum({ title: current.album, artist: current.artist, hue: current.hue, thumb: current.thumb, list: queue.filter((t) => t.album === current.album).length ? queue.filter((t) => t.album === current.album) : [current] })} />
+                <MenuItem label={liked[current.id] ? 'Batal sukai' : 'Sukai'} onClick={() => { toggleLike(current); setMenu(null); }} />
                 <MenuItem label={showLyrics ? 'Sembunyikan lirik' : 'Lirik & chord'} onClick={() => { setShowLyrics(!showLyrics); setMenu(null); }} />
               </MenuCard>
             )}
@@ -826,7 +1041,7 @@ export default function App() {
 
           <div className="mt-3 flex justify-center">
             <div className="clay-soft w-[min(232px,62vw,26dvh)] rounded-[26px] p-2">
-              <Artwork hue={current.hue} title={current.title} size={216} radius={20} big />
+              <TrackArt t={current} size={216} radius={20} big />
             </div>
           </div>
 
@@ -836,10 +1051,10 @@ export default function App() {
           </div>
 
           <div className="mt-3">
-            <SeekBar value={pos} max={current.seconds} onSeek={seekTo} />
+            <SeekBar value={pos} max={duration || current.seconds} onSeek={seekTo} />
             <div className="flex justify-between text-[11.5px] tabular-nums text-neutral-500">
               <span>{fmt(pos)}</span>
-              <span>-{fmt(Math.max(0, current.seconds - pos))}</span>
+              <span>-{fmt(Math.max(0, (duration || current.seconds) - pos))}</span>
             </div>
           </div>
 
@@ -856,7 +1071,7 @@ export default function App() {
 
           <div className="mt-4 flex items-center justify-center gap-3">
             <button
-              onClick={() => toggleLike(current.id)}
+              onClick={() => toggleLike(current)}
               aria-label={liked[current.id] ? 'Batal sukai' : 'Sukai'}
               aria-pressed={!!liked[current.id]}
               className={`flex h-11 w-11 items-center justify-center rounded-full transition-all active:scale-90 ${liked[current.id] ? 'clay-inset text-[var(--accent)]' : 'clay-soft text-neutral-300'}`}
@@ -894,7 +1109,8 @@ export default function App() {
             </button>
           </div>
 
-          <p className="mt-3 text-center text-[10px] tracking-wide text-neutral-600">Musikita preview · v8</p>
+          <p className="mt-3 text-center text-[10px] tracking-wide text-neutral-600">Musikita preview · v9</p>
+          {streamFallback && <p className="mt-1 text-center text-[11px] text-neutral-500" role="status">stream gagal, mode demo</p>}
 
           {showQueue && (
             <div className="no-scrollbar mt-4 max-h-[220px] overflow-y-auto rounded-3xl bg-white/[0.04] p-3 ring-1 ring-white/5">
@@ -925,7 +1141,13 @@ export default function App() {
             </div>
           )}
 
-          {showLyrics && (
+          {showLyrics && current.videoId && (
+            <div className="mt-4 rounded-3xl bg-white/[0.04] p-5 ring-1 ring-white/5">
+              <p className="text-[14px] text-neutral-300">Lirik belum tersedia untuk lagu ini.</p>
+            </div>
+          )}
+
+          {showLyrics && !current.videoId && (
             <div className="no-scrollbar mt-4 max-h-[180px] space-y-3 overflow-y-auto rounded-3xl bg-white/[0.04] p-5 ring-1 ring-white/5">
               {trackLyrics.map((l, i) => (
                 <div key={i} className={`transition-opacity duration-300 ${i === activeLyric ? '' : 'opacity-40'}`}>
