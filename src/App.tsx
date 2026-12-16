@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { albums, albumTracks, coverGradient, lyrics, lyricsByTrack, tracks, type Track } from './data/dummy';
 import { GenerativeEngine } from './audio/engine';
-import { CATEGORIES, CATEGORY_QUERIES, FOR_YOU_QUERY, fetchAudioBlob, prefetchNextTrack, resolveDirectStream, upgradeThumb, ytSearch } from './data/yt';
+import { CATEGORIES, CATEGORY_QUERIES, FOR_YOU_QUERY, IS_NATIVE, fetchAudioBlob, prefetchNextTrack, resolveDirectStream, upgradeThumb, ytSearch } from './data/yt';
 
 type Tab = 'home' | 'search' | 'library' | 'profile';
 type View = 'tabs' | 'album' | 'player';
@@ -271,6 +271,10 @@ export default function App() {
   const [theme, setTheme] = useState<'clay' | 'material'>(() => (typeof localStorage !== 'undefined' && localStorage.getItem('musikita-theme') === 'material' ? 'material' : 'clay'));
   /* Real-data state */
   const [demoMode, setDemoMode] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [playNotice, setPlayNotice] = useState('');
+  const failCountRef = useRef(0);
   const [streamFallback, setStreamFallback] = useState(false);
   const [playSource, setPlaySource] = useState<'direct' | 'server' | 'demo' | null>(null);
   const [directReason, setDirectReason] = useState('');
@@ -366,13 +370,18 @@ export default function App() {
           })
           .catch(() => { if (loadSeqRef.current === seq) { setStreamLoading(0); onStreamError(); } });
       };
-      /* Jalur Metrolist dulu: streaming langsung dari googlevideo (native).
-         Gagal resolve → jalur blob server; gagal di tengah jalan → onStreamError
-         mencoba blob sebelum jatuh ke mesin generatif. */
+      /* Native = cara Metrolist penuh: streaming langsung saja, tanpa server.
+         Gagal → beri tahu alasannya lalu lewati ke lagu berikutnya (maks 3x).
+         Web tetap jalur blob server (CORS melarang resolve langsung). */
       void resolveDirectStream(t.videoId!)
         .then(({ url: direct, reason }) => {
           if (loadSeqRef.current !== seq) return;
-          if (!direct) { setDirectReason(reason); viaBlob(); return; }
+          if (!direct) {
+            setDirectReason(reason);
+            if (IS_NATIVE) { setStreamLoading(0); skipAfterFailure(reason); return; }
+            viaBlob();
+            return;
+          }
           directRef.current = true;
           setStreamLoading(0);
           setPlaySource('direct');
@@ -381,7 +390,7 @@ export default function App() {
           if (playingRef.current) void audio.play().catch(() => { /* error event → blob */ });
           prefetchNext();
         })
-        .catch(() => { if (loadSeqRef.current === seq) viaBlob(); });
+        .catch(() => { if (loadSeqRef.current === seq) { if (IS_NATIVE) { setStreamLoading(0); skipAfterFailure('jaringan'); } else viaBlob(); } });
     } else {
       modeRef.current = 'engine';
       setPlaySource('demo');
@@ -390,9 +399,23 @@ export default function App() {
     }
   };
 
+  const skipAfterFailure = (reason: string) => {
+    failCountRef.current += 1;
+    if (failCountRef.current >= 3) {
+      failCountRef.current = 0;
+      setPlaying(false);
+      playingRef.current = false;
+      setPlayNotice(`Beberapa lagu gagal diputar (${reason}). Cek koneksi lalu coba lagi.`);
+      return;
+    }
+    setPlayNotice(`Lagu gagal diputar (${reason}), melewati…`);
+    window.setTimeout(() => stepRef.current(1, true), 900);
+  };
+
   const onStreamError = () => {
     if (modeRef.current !== 'stream') return;
-    /* Streaming langsung gagal di tengah jalan: coba jalur blob server dulu. */
+    if (IS_NATIVE) { skipAfterFailure(directReason || 'stream terputus'); return; }
+    /* Web: streaming langsung gagal di tengah jalan → coba jalur blob server. */
     if (directRef.current && current.videoId && !demoMode) {
       directRef.current = false;
       const t = current;
@@ -578,13 +601,13 @@ export default function App() {
           setPos(0);
         }
       } catch {
-        if (!cancelled) setDemoMode(true);
+        if (!cancelled) { if (IS_NATIVE) setLoadError(true); else setDemoMode(true); }
       } finally {
         if (!cancelled) setHomeLoading(false);
       }
     })();
     return () => { cancelled = true; };
-  }, [homeGenre]);
+  }, [homeGenre, reloadKey]);
 
   /* Mode demo tidak boleh lengket: coba hubungi server lagi tiap 12 detik
      (server bisa saja sedang restart sesaat saat app dibuka). */
@@ -611,7 +634,7 @@ export default function App() {
         const list = await ytSearch(FOR_YOU_QUERY, 'Pop');
         if (!cancelled) setForYou(list);
       } catch {
-        if (!cancelled) setDemoMode(true);
+        if (!cancelled) { if (IS_NATIVE) setLoadError(true); else setDemoMode(true); }
       } finally {
         if (!cancelled) setForYouLoading(false);
       }
@@ -630,7 +653,7 @@ export default function App() {
         const list = q ? await ytSearch(q, 'Pop') : (homeCacheRef.current['Semua'] ?? (await ytSearch(CATEGORY_QUERIES['Semua'], 'Pop')));
         if (!cancelled) setSearchResults(list);
       } catch {
-        if (!cancelled) setDemoMode(true);
+        if (!cancelled) { if (IS_NATIVE) setLoadError(true); else setDemoMode(true); }
       } finally {
         if (!cancelled) setSearchLoading(false);
       }
@@ -758,6 +781,7 @@ export default function App() {
         onTimeUpdate={(e) => { if (modeRef.current === 'stream') setPos(e.currentTarget.currentTime); }}
         onLoadedMetadata={(e) => { if (modeRef.current === 'stream' && Number.isFinite(e.currentTarget.duration)) setDuration(e.currentTarget.duration); }}
         onEnded={() => { if (modeRef.current === 'stream') stepRef.current(1, true); }}
+        onPlaying={() => { failCountRef.current = 0; setPlayNotice(''); }}
         onError={onStreamError}
       />
       {/* ---------- TABS SHELL ---------- */}
@@ -799,6 +823,14 @@ export default function App() {
               <button onClick={() => void retryBackend()} className="mb-4 w-full rounded-2xl bg-surface-2 px-4 py-2.5 text-center text-[12.5px] text-on-variant" role="status">
                 Mode demo — server tidak terjangkau · ketuk untuk coba lagi
               </button>
+            )}
+            {loadError && !demoMode && (
+              <button onClick={() => { homeCacheRef.current = {}; setLoadError(false); setReloadKey((k) => k + 1); }} className="mb-4 w-full rounded-2xl bg-surface-2 px-4 py-2.5 text-center text-[12.5px] text-on-variant" role="status">
+                Gagal memuat lagu — cek koneksi · ketuk untuk coba lagi
+              </button>
+            )}
+            {playNotice && (
+              <p className="mb-4 rounded-2xl bg-surface-2 px-4 py-2.5 text-center text-[12.5px] text-on-variant" role="status">{playNotice}</p>
             )}
             {tab === 'home' && (
               <div className="space-y-7">
@@ -1200,7 +1232,7 @@ export default function App() {
             </button>
           </div>
 
-          <p className="mt-3 text-center text-[10px] tracking-wide text-neutral-600">Musikita preview · v13</p>
+          <p className="mt-3 text-center text-[10px] tracking-wide text-neutral-600">Musikita preview · v14</p>
           {streamLoading > 0 && <p className="mt-1 text-center text-[11px] text-neutral-400" role="status">memuat lagu asli… {streamLoading}%</p>}
           {playSource === 'direct' && <p className="mt-1 text-center text-[11px] text-[var(--accent)]" role="status">● streaming langsung dari YouTube (cara Metrolist)</p>}
           {playSource === 'server' && <p className="mt-1 text-center text-[11px] text-neutral-400" role="status">● via server{directReason && directReason !== 'web' ? ` · langsung gagal: ${directReason}` : ''}</p>}

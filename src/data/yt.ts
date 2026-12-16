@@ -128,12 +128,14 @@ export function fetchAudioBlob(videoId: string, onProgress?: (pct: number) => vo
    jadi selalu jalur blob. */
 import { Capacitor, CapacitorHttp } from '@capacitor/core'
 
+export const IS_NATIVE = Capacitor.isNativePlatform()
+
 const VR_UA = 'com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip'
 let visitorDataCache = ''
 const directCache = new Map<string, { url: string; expires: number }>()
 
-async function getVisitorData(): Promise<string> {
-  if (visitorDataCache) return visitorDataCache
+async function getVisitorData(force = false): Promise<string> {
+  if (visitorDataCache && !force) return visitorDataCache
   const res = await CapacitorHttp.get({
     url: 'https://music.youtube.com/',
     headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36', 'Accept-Language': 'en-US' },
@@ -144,6 +146,79 @@ async function getVisitorData(): Promise<string> {
   return visitorDataCache
 }
 
+/* ---- Pencarian on-device (native): InnerTube WEB_REMIX langsung dari HP,
+   tanpa server Kurokawa — persis Metrolist. Parser diport dari backend. ---- */
+interface Run { text?: string; navigationEndpoint?: { browseEndpoint?: { browseEndpointContextSupportedConfigs?: { browseEndpointContextMusicConfig?: { pageType?: string } } }; watchEndpoint?: { videoId?: string } } }
+function runsText(runs?: Run[]): string { return (runs || []).map((r) => r.text || '').join('') }
+
+function parseShelfItems(json: unknown, genre: string): Track[] {
+  const out: Track[] = []
+  const j = json as { contents?: { tabbedSearchResultsRenderer?: { tabs?: { tabRenderer?: { content?: { sectionListRenderer?: { contents?: unknown[] } } } }[] } } }
+  const sections = j?.contents?.tabbedSearchResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents || []
+  for (const sec of sections as { musicShelfRenderer?: { contents?: unknown[] } }[]) {
+    const items = sec?.musicShelfRenderer?.contents || []
+    for (const it of items as { musicResponsiveListItemRenderer?: Record<string, unknown> }[]) {
+      const r = it?.musicResponsiveListItemRenderer as {
+        playlistItemData?: { videoId?: string }
+        flexColumns?: { musicResponsiveListItemFlexColumnRenderer?: { text?: { runs?: Run[] } } }[]
+        fixedColumns?: { musicResponsiveListItemFixedColumnRenderer?: { text?: { runs?: Run[] } } }[]
+        thumbnail?: { musicThumbnailRenderer?: { thumbnail?: { thumbnails?: { url: string }[] } } }
+      } | undefined
+      if (!r) continue
+      const cols = r.flexColumns || []
+      const firstRuns = cols[0]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs || []
+      const videoId = r.playlistItemData?.videoId || firstRuns[0]?.navigationEndpoint?.watchEndpoint?.videoId
+      if (!videoId) continue
+      const title = runsText(firstRuns)
+      const second = cols[1]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs || []
+      const pageType = (x: Run) => x.navigationEndpoint?.browseEndpoint?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType
+      const artistRuns = second.filter((x) => pageType(x) === 'MUSIC_PAGE_TYPE_ARTIST')
+      const artist = artistRuns.length ? artistRuns.map((x) => x.text).join(', ') : (second[0]?.text || '')
+      const albumRun = second.find((x) => pageType(x) === 'MUSIC_PAGE_TYPE_ALBUM')
+      const durRun = second.map((x) => (x.text || '').trim()).find((t) => /^\d+[.:]\d{2}([.:]\d{2})?$/.test(t))?.replace(/\./g, ':')
+      const duration = runsText(r.fixedColumns?.[0]?.musicResponsiveListItemFixedColumnRenderer?.text?.runs) || durRun || ''
+      const parts = duration.split(':').map(Number)
+      const seconds = parts.length === 2 ? parts[0] * 60 + parts[1] : parts.length === 3 ? parts[0] * 3600 + parts[1] * 60 + parts[2] : 0
+      const thumbs = r.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails || []
+      const thumb = thumbs.length ? thumbs[thumbs.length - 1].url : `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`
+      out.push({
+        id: videoId,
+        videoId,
+        title,
+        artist: artist.trim() || 'Artis tidak dikenal',
+        album: albumRun?.text || 'Singel',
+        duration: duration || '0:00',
+        seconds,
+        hue: hueFromId(videoId),
+        genre,
+        thumb,
+      })
+    }
+  }
+  return out
+}
+
+async function ytSearchNative(query: string, genre: string): Promise<Track[]> {
+  const vd = await getVisitorData()
+  const res = await CapacitorHttp.post({
+    url: 'https://music.youtube.com/youtubei/v1/search?prettyPrint=false',
+    headers: {
+      'Content-Type': 'application/json',
+      'User-Agent': 'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36',
+      'X-Goog-Visitor-Id': vd,
+      Origin: 'https://music.youtube.com',
+    },
+    data: {
+      context: { client: { clientName: 'WEB_REMIX', clientVersion: '1.20241202.01.00', hl: 'id', gl: 'ID', visitorData: vd } },
+      query,
+      params: 'EgWKAQIIAWoMEA4QChADEAQQCRAF',
+    },
+  })
+  if (res.status !== 200) throw new Error(`InnerTube search HTTP ${res.status}`)
+  const json = typeof res.data === 'string' ? JSON.parse(res.data) : res.data
+  return parseShelfItems(json, genre)
+}
+
 export interface DirectResult {
   url: string | null
   /* Alasan jalur langsung tidak dipakai — ditampilkan di UI supaya
@@ -151,41 +226,54 @@ export interface DirectResult {
   reason: string
 }
 
+const PLAYER_CLIENTS = [
+  { name: 'ANDROID_VR', ua: VR_UA, client: { clientName: 'ANDROID_VR', clientVersion: '1.65.10', deviceMake: 'Oculus', deviceModel: 'Quest 3', osName: 'Android', osVersion: '12L' } },
+  { name: 'IOS', ua: 'com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1 like Mac OS X;)', client: { clientName: 'IOS', clientVersion: '19.45.4', deviceMake: 'Apple', deviceModel: 'iPhone16,2', osName: 'iPhone', osVersion: '18.1.0.22B83' } },
+  { name: 'ANDROID', ua: 'com.google.android.youtube/19.47.53 (Linux; U; Android 14) gzip', client: { clientName: 'ANDROID', clientVersion: '19.47.53', osName: 'Android', osVersion: '14', androidSdkVersion: 34 } },
+]
+
 export async function resolveDirectStream(videoId: string): Promise<DirectResult> {
   if (!Capacitor.isNativePlatform()) return { url: null, reason: 'web' }
   const hit = directCache.get(videoId)
   if (hit && hit.expires > Date.now()) return { url: hit.url, reason: 'cache' }
-  try {
-    const vd = await getVisitorData()
-    const res = await CapacitorHttp.post({
-      url: 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
-      headers: { 'Content-Type': 'application/json', 'User-Agent': VR_UA, 'X-Goog-Visitor-Id': vd },
-      data: {
-        context: { client: { clientName: 'ANDROID_VR', clientVersion: '1.65.10', deviceMake: 'Oculus', deviceModel: 'Quest 3', osName: 'Android', osVersion: '12L', hl: 'id', gl: 'ID', visitorData: vd } },
-        videoId,
-        playbackContext: { contentPlaybackContext: { html5Preference: 'HTML5_PREF_WANTS' } },
-        racyCheckOk: true,
-        contentCheckOk: true,
-      },
-    })
-    if (res.status !== 200) return { url: null, reason: `HTTP ${res.status}` }
-    const json = typeof res.data === 'string' ? JSON.parse(res.data) : res.data
-    const ps = json?.playabilityStatus
-    if (ps?.status !== 'OK') return { url: null, reason: ps?.reason || ps?.status || 'status tidak OK' }
-    const formats = (json?.streamingData?.adaptiveFormats || []).filter(
-      (f: { mimeType?: string; url?: string }) => f && typeof f.mimeType === 'string' && f.mimeType.startsWith('audio') && f.url,
-    )
-    if (!formats.length) return { url: null, reason: 'format audio kosong' }
-    formats.sort((a: { mimeType: string; bitrate?: number }, b: { mimeType: string; bitrate?: number }) => {
-      const mp4 = (f: { mimeType: string }) => (f.mimeType.includes('mp4') ? 0 : 1)
-      return mp4(a) - mp4(b) || (b.bitrate || 0) - (a.bitrate || 0)
-    })
-    const ttl = Math.min(parseInt(json?.streamingData?.expiresInSeconds, 10) || 5400, 5400)
-    directCache.set(videoId, { url: formats[0].url, expires: Date.now() + ttl * 1000 })
-    return { url: formats[0].url as string, reason: 'OK' }
-  } catch {
-    return { url: null, reason: 'jaringan' }
+  let lastReason = 'jaringan'
+  for (let round = 0; round < 2; round++) {
+    const vd = await getVisitorData(round > 0).catch(() => '')
+    for (const pc of PLAYER_CLIENTS) {
+      try {
+        const res = await CapacitorHttp.post({
+          url: 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
+          headers: { 'Content-Type': 'application/json', 'User-Agent': pc.ua, 'X-Goog-Visitor-Id': vd },
+          data: {
+            context: { client: { ...pc.client, hl: 'id', gl: 'ID', visitorData: vd } },
+            videoId,
+            playbackContext: { contentPlaybackContext: { html5Preference: 'HTML5_PREF_WANTS' } },
+            racyCheckOk: true,
+            contentCheckOk: true,
+          },
+        })
+        if (res.status !== 200) { lastReason = `HTTP ${res.status}`; continue }
+        const json = typeof res.data === 'string' ? JSON.parse(res.data) : res.data
+        const ps = json?.playabilityStatus
+        if (ps?.status !== 'OK') { lastReason = ps?.reason || ps?.status || 'status tidak OK'; continue }
+        const formats = (json?.streamingData?.adaptiveFormats || []).filter(
+          (f: { mimeType?: string; url?: string }) => f && typeof f.mimeType === 'string' && f.mimeType.startsWith('audio') && f.url,
+        )
+        if (!formats.length) { lastReason = 'format audio kosong'; continue }
+        formats.sort((a: { mimeType: string; bitrate?: number }, b: { mimeType: string; bitrate?: number }) => {
+          const mp4 = (f: { mimeType: string }) => (f.mimeType.includes('mp4') ? 0 : 1)
+          return mp4(a) - mp4(b) || (b.bitrate || 0) - (a.bitrate || 0)
+        })
+        const ttl = Math.min(parseInt(json?.streamingData?.expiresInSeconds, 10) || 5400, 5400)
+        directCache.set(videoId, { url: formats[0].url, expires: Date.now() + ttl * 1000 })
+        return { url: formats[0].url as string, reason: 'OK' }
+      } catch {
+        lastReason = 'jaringan'
+      }
+    }
+    if (!/LOGIN_REQUIRED|bot/i.test(lastReason)) break
   }
+  return { url: null, reason: lastReason }
 }
 
 /* Prefetch lagu berikutnya tanpa mengunduh penuh di native:
@@ -206,6 +294,7 @@ export function prefetchAudio(videoId?: string): void {
 }
 
 export async function ytSearch(query: string, genre = 'Pop'): Promise<Track[]> {
+  if (IS_NATIVE) return ytSearchNative(query, genre)
   const res = await fetch(`${YT_BASE}/yt/search?q=${encodeURIComponent(query)}`, { headers: HEADERS })
   if (!res.ok) throw new Error(`yt search ${res.status}`)
   const data = (await res.json()) as { results?: YtResult[] }
