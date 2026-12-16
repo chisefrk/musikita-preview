@@ -21,7 +21,7 @@
   --on-primary: #141432;
   --primary-container: #312e81;
   --on-primary-container: #e0e7ff;
-  --accent: #22c55e;
+  --accent: #a8e63a;
   --outline: #35355a;
   color-scheme: dark;
 }
@@ -107,6 +107,13 @@
     box-shadow:
       inset 7px 8px 14px rgba(0, 0, 0, 0.65),
       inset -4px -4px 9px rgba(255, 255, 255, 0.05);
+  }
+  .clay-lime {
+    background: linear-gradient(145deg, #c8f56a 0%, #a8e63a 55%, #8fd11f 100%);
+    box-shadow:
+      6px 8px 16px rgba(0, 0, 0, 0.4),
+      inset 3px 4px 7px rgba(255, 255, 255, 0.55),
+      inset -5px -6px 10px rgba(90, 130, 10, 0.45);
   }
   .clay-ball {
     background: radial-gradient(circle at 32% 28%, #ffffff 0%, #e8e8e8 45%, #b9b9b9 100%);

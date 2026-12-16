@@ -185,7 +185,7 @@ function TrackRow({ t, active, onPlay }: { t: Track; active: boolean; onPlay: (t
   return (
     <button
       onClick={() => onPlay(t)}
-      className={`flex min-h-[56px] w-full items-center gap-3 rounded-2xl px-3 py-2 text-left transition-colors duration-200 hover:bg-surface-2 ${active ? 'bg-surface-2' : ''}`}
+      className={`flex min-h-[60px] w-full items-center gap-3 rounded-[20px] px-3 py-2 text-left transition-all duration-200 active:scale-[0.99] ${active ? 'clay-inset' : 'clay-soft'}`}
     >
       <Cover hue={t.hue} title={t.title} />
       <span className="min-w-0 flex-1">
@@ -221,6 +221,9 @@ export default function App() {
   const [repeat, setRepeat] = useState<'off' | 'all' | 'one'>('all');
   const [menu, setMenu] = useState<MenuState>(null);
   const [query, setQuery] = useState('');
+  const [homeGenre, setHomeGenre] = useState('Semua');
+  const greeting = (() => { const h = new Date().getHours(); return h < 11 ? 'Selamat pagi!' : h < 15 ? 'Selamat siang!' : h < 19 ? 'Selamat sore!' : 'Selamat malam!'; })();
+  const homeTracks = homeGenre === 'Semua' ? tracks : tracks.filter((t) => t.genre === homeGenre);
 
   /* Generative audio: pressing play produces real (synthesized) sound. */
   const engineRef = useRef<GenerativeEngine | null>(null);
@@ -413,17 +416,18 @@ export default function App() {
       key={id}
       onClick={() => setTab(id)}
       aria-label={label}
-      className={`flex min-h-[52px] flex-col items-center justify-center gap-0.5 px-4 text-[11px] transition-colors duration-200 ${tab === id ? 'text-primary' : 'text-on-variant'}`}
+      aria-current={tab === id ? 'page' : undefined}
+      className="flex min-h-[52px] flex-col items-center justify-center gap-0.5 px-3 text-[11px] transition-all duration-200"
     >
-      <span className={`rounded-full px-4 py-1 transition-colors duration-200 ${tab === id ? 'bg-primary-container text-on-primary-container' : ''}`}>
+      <span className={`flex h-10 w-10 items-center justify-center rounded-full transition-all duration-200 ${tab === id ? 'clay-lime text-[#22300a]' : 'text-neutral-400'}`}>
         <Icon name={icon} size={20} />
       </span>
-      {label}
+      <span className={tab === id ? 'font-semibold text-white' : 'text-neutral-500'}>{label}</span>
     </button>
   );
 
   const miniPlayer = (
-    <div className="absolute inset-x-0 bottom-[76px] z-10 px-3">
+    <div className="absolute inset-x-0 bottom-[96px] z-10 px-3">
       <div className="clay-soft overflow-hidden rounded-[22px]">
         <div className="flex min-h-[58px] w-full items-center gap-3 px-3 py-2">
           <button onClick={openPlayer} className="flex min-w-0 flex-1 items-center gap-3 text-left" aria-label="Buka pemutar">
@@ -460,14 +464,18 @@ export default function App() {
       {/* ---------- TABS SHELL ---------- */}
       {view === 'tabs' && (
         <>
-          <header className="flex items-center justify-between px-5 pb-1 pt-5">
-            <h1 className="font-display text-[26px] leading-none text-on">Musikita</h1>
+          <header className="flex items-center gap-3 px-5 pb-1 pt-5">
+            <div className="clay-lime flex h-11 w-11 shrink-0 items-center justify-center rounded-full font-display text-[17px] text-[#22300a]" aria-hidden>C</div>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[12px] text-neutral-400">{greeting}</p>
+              <h1 className="truncate text-[16px] font-semibold leading-tight text-white">Chise</h1>
+            </div>
             <button
               onClick={() => setLight(!light)}
               aria-label={light ? 'Mode gelap' : 'Mode terang'}
-              className="flex h-11 w-11 items-center justify-center rounded-full bg-surface-2 text-on transition-colors duration-200 hover:bg-surface-3"
+              className="clay-soft flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-neutral-200 transition-transform active:scale-90"
             >
-              <Icon name={light ? 'moon' : 'sun'} size={20} />
+              <Icon name={light ? 'moon' : 'sun'} size={19} />
             </button>
           </header>
 
@@ -475,43 +483,86 @@ export default function App() {
             {tab === 'home' && (
               <div className="space-y-7">
                 <section>
-                  <h2 className="text-[24px] font-semibold leading-snug">Selamat sore, Chise.</h2>
+                  <h3 className="mb-3 text-[15px] font-semibold text-white">Pilih Kategori</h3>
+                  <div className="no-scrollbar -mx-5 flex gap-2.5 overflow-x-auto px-5 pb-1">
+                    {['Semua', ...genres].map((g) => (
+                      <button
+                        key={g}
+                        onClick={() => setHomeGenre(g)}
+                        aria-pressed={homeGenre === g}
+                        className={`min-h-[44px] shrink-0 rounded-full px-4 text-[13px] font-medium transition-all active:scale-95 ${homeGenre === g ? 'clay-lime font-semibold text-[#22300a]' : 'clay-soft text-neutral-300'}`}
+                      >
+                        {g}
+                      </button>
+                    ))}
+                  </div>
                 </section>
                 <section>
-                  <h3 className="mb-3 font-semibold">Putar lagi</h3>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    {tracks.slice(0, 4).map((t) => (
+                  <div className="mb-3 flex items-center justify-between">
+                    <h3 className="text-[15px] font-semibold text-white">Lagu Populer</h3>
+                    <button onClick={() => setTab('search')} className="flex min-h-[44px] items-center gap-1 text-[12.5px] text-neutral-400 transition-colors hover:text-white">
+                      Lihat semua <Icon name="chevDown" size={14} className="-rotate-90" />
+                    </button>
+                  </div>
+                  <div className="no-scrollbar -mx-5 flex gap-4 overflow-x-auto px-5 pb-1">
+                    {homeTracks.map((t) => (
+                      <button key={t.id} onClick={() => playTrack(t, homeTracks)} className="w-[126px] shrink-0 text-left transition-transform active:scale-95" aria-label={`Putar ${t.title}`}>
+                        <span className={`block rounded-[24px] p-1.5 ${current.id === t.id ? 'clay-inset' : 'clay-soft'}`}>
+                          <Artwork hue={t.hue} title={t.title} size={114} radius={18} />
+                        </span>
+                        <span className={`mt-2 block truncate text-[13.5px] font-medium ${current.id === t.id ? 'text-[var(--accent)]' : 'text-white'}`}>{t.title}</span>
+                        <span className="block truncate text-[12px] text-neutral-500">{t.artist}</span>
+                      </button>
+                    ))}
+                    {homeTracks.length === 0 && <p className="py-6 text-sm text-neutral-500">Belum ada lagu contoh di kategori ini.</p>}
+                  </div>
+                </section>
+                <section>
+                  <h3 className="mb-3 text-[15px] font-semibold text-white">Koleksi Baru</h3>
+                  <div className="no-scrollbar -mx-5 flex gap-4 overflow-x-auto px-5 pb-1">
+                    {albums.map((a) => (
                       <button
-                        key={t.id}
-                        onClick={() => playTrack(t)}
-                        className="flex min-h-[56px] items-center gap-2.5 rounded-xl bg-surface-low p-2 text-left transition-colors duration-200 hover:bg-surface-2"
+                        key={a.id}
+                        onClick={() => openAlbum(a.id)}
+                        className="clay-soft relative h-[148px] w-[238px] shrink-0 overflow-hidden rounded-[26px] text-left transition-transform active:scale-[0.98]"
+                        aria-label={`Buka album ${a.title}`}
                       >
-                        <Cover hue={t.hue} title={t.title} size={40} radius={12} />
-                        <span className="min-w-0">
-                          <span className="block truncate text-[13px] font-medium leading-tight">{t.title}</span>
-                          <span className="block truncate text-[12px] text-on-variant">{t.artist}</span>
+                        <span className="absolute inset-0" style={{ background: coverGradient(a.hue) }} aria-hidden />
+                        <span className="absolute inset-0 bg-gradient-to-r from-black/55 via-black/25 to-transparent" aria-hidden />
+                        <span className="relative flex h-full flex-col justify-end p-4">
+                          <span className="font-display text-[19px] leading-tight text-white">{a.title}</span>
+                          <span className="mt-0.5 text-[12px] text-white/75">{a.artist} · Jelajahi {a.trackCount} lagu</span>
+                          <span className="clay-lime mt-2.5 flex h-8 w-8 items-center justify-center rounded-full text-[#22300a]">
+                            <Icon name="chevDown" size={15} className="-rotate-90" />
+                          </span>
                         </span>
                       </button>
                     ))}
                   </div>
                 </section>
                 <section>
-                  <h3 className="mb-3 font-semibold">Album pilihan</h3>
-                  <div className="no-scrollbar -mx-5 flex gap-4 overflow-x-auto px-5">
-                    {albums.map((a) => (
-                      <button key={a.id} onClick={() => openAlbum(a.id)} className="w-[132px] shrink-0 text-left" aria-label={`Buka album ${a.title}`}>
-                        <Cover hue={a.hue} title={a.title} size={132} radius={16} />
-                        <p className="mt-2 truncate text-sm font-medium">{a.title}</p>
-                        <p className="truncate text-[13px] text-on-variant">{a.artist} · {a.year}</p>
+                  <h3 className="mb-3 text-[15px] font-semibold text-white">Putar lagi</h3>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {tracks.slice(0, 4).map((t) => (
+                      <button
+                        key={t.id}
+                        onClick={() => playTrack(t)}
+                        className={`flex min-h-[60px] items-center gap-2.5 rounded-[20px] p-2 text-left transition-all active:scale-[0.98] ${current.id === t.id ? 'clay-inset' : 'clay-soft'}`}
+                      >
+                        <Cover hue={t.hue} title={t.title} size={42} radius={13} />
+                        <span className="min-w-0">
+                          <span className={`block truncate text-[13px] font-medium leading-tight ${current.id === t.id ? 'text-[var(--accent)]' : 'text-white'}`}>{t.title}</span>
+                          <span className="block truncate text-[12px] text-neutral-500">{t.artist}</span>
+                        </span>
                       </button>
                     ))}
                   </div>
                 </section>
                 <section>
-                  <h3 className="mb-2 font-semibold">Lagu untukmu</h3>
-                  <div className="space-y-1">
-                    {tracks.map((t) => (
-                      <TrackRow key={t.id} t={t} active={current.id === t.id} onPlay={(tr) => playTrack(tr)} />
+                  <h3 className="mb-2 text-[15px] font-semibold text-white">Lagu untukmu</h3>
+                  <div className="space-y-2">
+                    {homeTracks.map((t) => (
+                      <TrackRow key={t.id} t={t} active={current.id === t.id} onPlay={(tr) => playTrack(tr, homeTracks)} />
                     ))}
                   </div>
                 </section>
@@ -613,11 +664,13 @@ export default function App() {
 
           {miniPlayer}
 
-          <nav className="safe-bottom absolute inset-x-0 bottom-0 flex items-center justify-around bg-surface px-2 py-1.5">
+          <nav className="safe-bottom absolute inset-x-0 bottom-0 px-4 pb-3">
+            <div className="clay flex items-center justify-around rounded-[28px] px-2 py-1.5">
             {navBtn('home', 'home', 'Beranda')}
             {navBtn('search', 'search', 'Cari')}
             {navBtn('library', 'library', 'Pustaka')}
             {navBtn('profile', 'user', 'Profil')}
+            </div>
           </nav>
         </>
       )}
@@ -820,7 +873,7 @@ export default function App() {
             </button>
           </div>
 
-          <p className="mt-3 text-center text-[10px] tracking-wide text-neutral-600">Musikita preview · v6</p>
+          <p className="mt-3 text-center text-[10px] tracking-wide text-neutral-600">Musikita preview · v7</p>
 
           {showQueue && (
             <div className="no-scrollbar mt-4 max-h-[220px] overflow-y-auto rounded-3xl bg-white/[0.04] p-3 ring-1 ring-white/5">
