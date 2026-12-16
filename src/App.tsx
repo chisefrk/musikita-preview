@@ -115,37 +115,41 @@ function ClickWheel({ playing, shuffle, onToggle, onNext, onPrev, onShuffle }: {
   playing: boolean; shuffle: boolean;
   onToggle: () => void; onNext: () => void; onPrev: () => void; onShuffle: () => void;
 }) {
-  const btn = 'absolute flex h-11 w-11 items-center justify-center rounded-full text-neutral-200 transition-all duration-150 active:scale-90';
+  /* Buttons are sized as a fraction of the wheel (not fixed px) so the
+     geometry holds at every wheel diameter: each button circle stays
+     fully inside the wheel with a clear gap to the center hole. */
+  const btn = 'absolute flex aspect-square w-[21%] items-center justify-center rounded-full text-neutral-200 transition-all duration-150 active:scale-90';
   return (
-    <div className="clay relative aspect-square w-[min(236px,62vw,27dvh)] rounded-full">
+    <div className="clay relative aspect-square w-[min(236px,62vw,27dvh)] rounded-full" data-wheel>
       {/* center hole */}
       <div
-        className="clay-inset absolute left-1/2 top-1/2 aspect-square w-[29%] -translate-x-1/2 -translate-y-1/2 rounded-full"
+        className="clay-inset absolute left-1/2 top-1/2 aspect-square w-[26%] -translate-x-1/2 -translate-y-1/2 rounded-full"
         aria-hidden
+        data-wheel-hole
       />
       <button
         onClick={onShuffle}
         aria-label={shuffle ? 'Matikan acak' : 'Acak'}
         aria-pressed={shuffle}
-        className={`${btn} left-1/2 top-[5%] -translate-x-1/2 flex-col ${shuffle ? 'clay-inset' : ''}`}
+        className={`${btn} left-1/2 top-[6%] -translate-x-1/2 flex-col ${shuffle ? 'clay-inset' : ''}`}
       >
-        <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className={shuffle ? 'text-[var(--accent)]' : 'text-neutral-400'} aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className={`h-auto w-[56%] ${shuffle ? 'text-[var(--accent)]' : 'text-neutral-400'}`} aria-hidden="true">
           <path d="M2 18h4l10-12h4" />
           <path d="m18 2 4 4-4 4" />
           <path d="M2 6h4l2.5 3" />
           <path d="M14.5 15 16 18h4" />
           <path d="m18 14 4 4-4 4" />
         </svg>
-        <span className={`mt-0.5 h-1.5 w-1.5 rounded-full ${shuffle ? 'bg-[var(--accent)]' : 'bg-transparent'}`} />
+        <span className={`mt-[3%] aspect-square w-[14%] rounded-full ${shuffle ? 'bg-[var(--accent)]' : 'bg-transparent'}`} />
       </button>
-      <button onClick={onPrev} aria-label="Sebelumnya" className={`${btn} left-[4%] top-1/2 -translate-y-1/2`}>
-        <Icon name="prev" size={26} />
+      <button onClick={onPrev} aria-label="Sebelumnya" className={`${btn} left-[6%] top-1/2 -translate-y-1/2`}>
+        <Icon name="prev" size={24} />
       </button>
-      <button onClick={onNext} aria-label="Berikutnya" className={`${btn} right-[4%] top-1/2 -translate-y-1/2`}>
-        <Icon name="next" size={26} />
+      <button onClick={onNext} aria-label="Berikutnya" className={`${btn} right-[6%] top-1/2 -translate-y-1/2`}>
+        <Icon name="next" size={24} />
       </button>
-      <button onClick={onToggle} aria-label={playing ? 'Jeda' : 'Putar'} className={`${btn} bottom-[5%] left-1/2 -translate-x-1/2`}>
-        <Icon name={playing ? 'pause' : 'play'} size={30} />
+      <button onClick={onToggle} aria-label={playing ? 'Jeda' : 'Putar'} className={`${btn} bottom-[6%] left-1/2 -translate-x-1/2`}>
+        <Icon name={playing ? 'pause' : 'play'} size={27} />
       </button>
     </div>
   );
@@ -815,6 +819,8 @@ export default function App() {
               <Icon name="queue" size={19} />
             </button>
           </div>
+
+          <p className="mt-3 text-center text-[10px] tracking-wide text-neutral-600">Musikita preview · v6</p>
 
           {showQueue && (
             <div className="no-scrollbar mt-4 max-h-[220px] overflow-y-auto rounded-3xl bg-white/[0.04] p-3 ring-1 ring-white/5">
