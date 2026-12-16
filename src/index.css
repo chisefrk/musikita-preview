@@ -85,6 +85,36 @@
   .safe-bottom {
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
+  /* Claymorphism (dark): inflated soft-clay surfaces — light catches the
+     top-left inner edge, shadow pools at the bottom-right inner edge. */
+  .clay {
+    background: linear-gradient(145deg, #2e2e2e 0%, #242424 55%, #1d1d1d 100%);
+    box-shadow:
+      10px 12px 24px rgba(0, 0, 0, 0.5),
+      -4px -4px 12px rgba(255, 255, 255, 0.03),
+      inset 5px 6px 10px rgba(255, 255, 255, 0.1),
+      inset -7px -8px 14px rgba(0, 0, 0, 0.55);
+  }
+  .clay-soft {
+    background: linear-gradient(145deg, #2a2a2a 0%, #222222 60%, #1c1c1c 100%);
+    box-shadow:
+      6px 8px 16px rgba(0, 0, 0, 0.42),
+      inset 3px 4px 7px rgba(255, 255, 255, 0.08),
+      inset -5px -6px 10px rgba(0, 0, 0, 0.5);
+  }
+  .clay-inset {
+    background: linear-gradient(145deg, #1a1a1a 0%, #161616 100%);
+    box-shadow:
+      inset 7px 8px 14px rgba(0, 0, 0, 0.65),
+      inset -4px -4px 9px rgba(255, 255, 255, 0.05);
+  }
+  .clay-ball {
+    background: radial-gradient(circle at 32% 28%, #ffffff 0%, #e8e8e8 45%, #b9b9b9 100%);
+    box-shadow:
+      3px 4px 8px rgba(0, 0, 0, 0.55),
+      inset -2px -3px 5px rgba(0, 0, 0, 0.25),
+      inset 2px 2px 4px rgba(255, 255, 255, 0.9);
+  }
 }
 
 /* The one orchestrated motion: the vinyl spins while a song plays. */

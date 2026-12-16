@@ -90,6 +90,70 @@ export const lyrics: LyricLine[] = [
   { chord: 'G', text: 'Seolah dunia cukup seluas teras ini saja', at: 25 },
 ]
 
+/* Lirik contoh per lagu album unggulan — baris orisinal, chord mengikuti progresi I–V–vi–IV.
+   Baris aktif dihitung dari progres putar (pos / durasi), jadi `at` di sini hanya urutan. */
+export const lyricsByTrack: Record<string, LyricLine[]> = {
+  t1: lyrics,
+  t13: [
+    { chord: 'C', text: 'Pagi mengetuk jendela dapur', at: 0 },
+    { chord: 'G', text: 'Air mendidih, kabut masih tidur', at: 1 },
+    { chord: 'Am', text: 'Kau hitung sendok, aku hitung hari', at: 2 },
+    { chord: 'F', text: 'Sejak kapan pulang jadi sejauh ini', at: 3 },
+    { chord: 'C', text: 'Tapi roti bakar tak pernah bohong', at: 4 },
+    { chord: 'G', text: 'Hangatnya tinggal, meski kita kosong', at: 5 },
+  ],
+  t6: [
+    { chord: 'Am', text: 'Jalan pulang paling sunyi', at: 0 },
+    { chord: 'F', text: 'Lampu jalan menghitung langkahku', at: 1 },
+    { chord: 'C', text: 'Nama yang dulu kupanggil tiap hari', at: 2 },
+    { chord: 'G', text: 'Kini cuma gema di gang sempit itu', at: 3 },
+    { chord: 'Am', text: 'Sampai juga di depan gerbang', at: 4 },
+    { chord: 'F', text: 'Yang menyambut cuma bayanganku sendiri', at: 5 },
+  ],
+  t14: [
+    { chord: 'C', text: 'Kutulis surat tanpa perangko', at: 0 },
+    { chord: 'G', text: 'Alamatnya masih alamat yang sama', at: 1 },
+    { chord: 'Am', text: 'Isinya cuma kabar yang terlambat', at: 2 },
+    { chord: 'F', text: 'Dan maaf yang tak pernah sempat', at: 3 },
+    { chord: 'C', text: 'Kusimpan saja di laci meja', at: 4 },
+    { chord: 'G', text: 'Biar kertasnya yang menua, bukan kita', at: 5 },
+  ],
+  t9: [
+    { chord: 'G', text: 'Lampu kuning di tikungan itu', at: 0 },
+    { chord: 'D', text: 'Masih menyala seperti dulu', at: 1 },
+    { chord: 'Em', text: 'Kita pernah berhenti cuma buat tertawa', at: 2 },
+    { chord: 'C', text: 'Padahal hujan sudah di atas kepala', at: 3 },
+    { chord: 'G', text: 'Sekarang kulewati tanpa menoleh', at: 4 },
+    { chord: 'D', text: 'Tapi cahayanya ikut sampai rumah', at: 5 },
+  ],
+  t15: [
+    { chord: 'C', text: 'Pagar bambu di belakang rumah', at: 0 },
+    { chord: 'G', text: 'Dulu setinggi dadaku saja', at: 1 },
+    { chord: 'Am', text: 'Sekarang aku yang lebih tinggi', at: 2 },
+    { chord: 'F', text: 'Tapi rasanya tetap sama', at: 3 },
+    { chord: 'C', text: 'Di baliknya kebun ibu menunggu', at: 4 },
+    { chord: 'G', text: 'Dan aku selalu kalah sama rindu', at: 5 },
+  ],
+  t16: [
+    { chord: 'Am', text: 'Dari kamar sebelah terdengar lagu', at: 0 },
+    { chord: 'F', text: 'Lagu yang sama, diputar berulang', at: 1 },
+    { chord: 'C', text: 'Kita tak pernah benar-benar bicara', at: 2 },
+    { chord: 'G', text: 'Tapi dinding ini hafal semua cerita', at: 3 },
+    { chord: 'Am', text: 'Suatu malam lagunya berhenti', at: 4 },
+    { chord: 'F', text: 'Dan sepi jadi lebih berisik dari biasanya', at: 5 },
+  ],
+  t17: [
+    { chord: 'C', text: 'Akhirnya pulang juga', at: 0 },
+    { chord: 'G', text: 'Setelah kota-kota yang tak jadi rumah', at: 1 },
+    { chord: 'Am', text: 'Koper kubuka, isinya cuma lelah', at: 2 },
+    { chord: 'F', text: 'Dan baju yang baunya perjalanan', at: 3 },
+    { chord: 'C', text: 'Ibu tak tanya apa-apa', at: 4 },
+    { chord: 'G', text: 'Cuma bilang: makan dulu, nak', at: 5 },
+    { chord: 'Am', text: 'Dan untuk pertama kalinya bertahun-tahun', at: 6 },
+    { chord: 'F', text: 'Aku merasa sampai', at: 7 },
+  ],
+}
+
 export const quickChips = [
   { id: 'q1', label: 'Terakhir diputar', icon: 'history' as const, hue: 36 },
   { id: 'q2', label: 'Favorit', icon: 'heart' as const, hue: 340 },

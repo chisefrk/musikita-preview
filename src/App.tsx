@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { albums, albumTracks, coverGradient, genres, lyrics, playlists, tracks, type Album, type Track } from './data/dummy';
+import { albums, albumTracks, coverGradient, genres, lyrics, lyricsByTrack, playlists, tracks, type Album, type Track } from './data/dummy';
+import { GenerativeEngine } from './audio/engine';
 
 type Tab = 'home' | 'search' | 'library' | 'profile';
 type View = 'tabs' | 'album' | 'player';
@@ -27,6 +28,8 @@ const paths: Record<string, string> = {
   download: 'M11 3h2v9.2l3.2-3.2 1.4 1.4L12 16 6.4 10.4 7.8 9 11 12.2zM5 19h14v2H5z',
   check: 'M9.5 16.2 5.3 12l-1.4 1.4 5.6 5.6 11-11L19.1 6.6z',
   plus: 'M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z',
+  repeat: 'M17 2.5 21 6.5l-4 4V7H8a3 3 0 0 0-3 3v1H3v-1a5 5 0 0 1 5-5h9zm-10 19-4-4 4-4v3.5h9a3 3 0 0 0 3-3V13h2v1a5 5 0 0 1-5 5H7z',
+  queue: 'M4 6h13v2H4zM4 11h13v2H4zM4 16h8v2H4zM16 15l6 3.5-6 3.5z',
 };
 
 function Icon({ name, size = 22, className = '' }: { name: string; size?: number; className?: string }) {
@@ -110,7 +113,7 @@ function SeekBar({ value, max, onSeek }: { value: number; max: number; onSeek: (
       <div className="relative h-[3px] w-full rounded-full bg-white/15">
         <div className="absolute inset-y-0 left-0 rounded-full bg-white/85" style={{ width: `${pct}%` }} />
         <div
-          className={`absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-neutral-200 shadow transition-transform ${dragging ? 'scale-125' : 'group-hover:scale-110'}`}
+          className={`clay-ball absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full transition-transform ${dragging ? 'scale-125' : 'group-hover:scale-110'}`}
           style={{ left: `${pct}%` }}
         />
       </div>
@@ -123,24 +126,22 @@ function ClickWheel({ playing, shuffle, onToggle, onNext, onPrev, onShuffle }: {
   playing: boolean; shuffle: boolean;
   onToggle: () => void; onNext: () => void; onPrev: () => void; onShuffle: () => void;
 }) {
-  const btn = 'absolute flex h-16 w-16 items-center justify-center rounded-full text-neutral-200 transition-transform duration-150 active:scale-90';
+  const btn = 'absolute flex h-14 w-14 items-center justify-center rounded-full text-neutral-200 transition-all duration-150 active:scale-90';
   return (
-    <div
-      className="relative aspect-square w-[min(300px,76vw)] rounded-full"
-      style={{
-        background: 'linear-gradient(160deg, #262626 0%, #1c1c1c 55%, #171717 100%)',
-        boxShadow: '0 22px 44px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.07), inset 0 -14px 28px rgba(0,0,0,0.4)',
-      }}
-    >
+    <div className="clay relative aspect-square w-[min(236px,62vw)] rounded-full">
       {/* center hole */}
       <div
-        className="absolute left-1/2 top-1/2 aspect-square w-[36%] -translate-x-1/2 -translate-y-1/2 rounded-full"
-        style={{ background: '#121212', boxShadow: 'inset 0 3px 10px rgba(0,0,0,0.8), inset 0 -1px 0 rgba(255,255,255,0.05)' }}
+        className="clay-inset absolute left-1/2 top-1/2 aspect-square w-[36%] -translate-x-1/2 -translate-y-1/2 rounded-full"
         aria-hidden
       />
-      <button onClick={onShuffle} aria-label={shuffle ? 'Matikan acak' : 'Acak'} aria-pressed={shuffle} className={`${btn} left-1/2 top-[5%] -translate-x-1/2 flex-col`}>
-        <Icon name="shuffle" size={22} className={shuffle ? 'text-white' : 'text-neutral-400'} />
-        <span className={`mt-0.5 h-1 w-1 rounded-full ${shuffle ? 'bg-[var(--accent)]' : 'bg-transparent'}`} />
+      <button
+        onClick={onShuffle}
+        aria-label={shuffle ? 'Matikan acak' : 'Acak'}
+        aria-pressed={shuffle}
+        className={`${btn} left-1/2 top-[4%] -translate-x-1/2 flex-col ${shuffle ? 'clay-inset' : ''}`}
+      >
+        <Icon name="shuffle" size={20} className={shuffle ? 'text-[var(--accent)]' : 'text-neutral-400'} />
+        <span className={`mt-0.5 h-1.5 w-1.5 rounded-full ${shuffle ? 'bg-[var(--accent)]' : 'bg-transparent'}`} />
       </button>
       <button onClick={onPrev} aria-label="Sebelumnya" className={`${btn} left-[4%] top-1/2 -translate-y-1/2`}>
         <Icon name="prev" size={26} />
@@ -213,53 +214,133 @@ export default function App() {
   const [albumLiked, setAlbumLiked] = useState<Record<string, boolean>>({});
   const [albumDl, setAlbumDl] = useState<Record<string, boolean>>({});
   const [showLyrics, setShowLyrics] = useState(false);
+  const [showQueue, setShowQueue] = useState(false);
+  const [repeat, setRepeat] = useState<'off' | 'all' | 'one'>('all');
   const [menu, setMenu] = useState<MenuState>(null);
   const [query, setQuery] = useState('');
+
+  /* Generative audio: pressing play produces real (synthesized) sound. */
+  const engineRef = useRef<GenerativeEngine | null>(null);
+  const loadedIdRef = useRef<string | null>(null);
+  const audioOk = typeof window !== 'undefined' && ('AudioContext' in window || 'webkitAudioContext' in window);
+  const getEngine = () => {
+    if (!engineRef.current) engineRef.current = new GenerativeEngine();
+    return engineRef.current;
+  };
+  const repeatRef = useRef(repeat);
+  repeatRef.current = repeat;
 
   useEffect(() => {
     document.documentElement.classList.toggle('light', light);
     document.documentElement.classList.toggle('dark', !light);
   }, [light]);
 
-  const playTrack = (t: Track, q?: Track[]) => {
-    setQueue(q && q.length ? q : albumTracks(t.album).length ? albumTracks(t.album) : tracks);
+  const startTrack = (t: Track) => {
     setCurrent(t);
     setPos(0);
     setPlaying(true);
+    loadedIdRef.current = t.id;
+    getEngine().load(t, true);
+  };
+
+  const playTrack = (t: Track, q?: Track[]) => {
+    setQueue(q && q.length ? q : albumTracks(t.album).length ? albumTracks(t.album) : tracks);
+    startTrack(t);
+  };
+
+  const togglePlay = () => {
+    const eng = getEngine();
+    if (playing) {
+      eng.pause();
+      setPlaying(false);
+      return;
+    }
+    if (loadedIdRef.current !== current.id) {
+      loadedIdRef.current = current.id;
+      eng.load(current, true);
+    } else {
+      void eng.play();
+    }
+    setPlaying(true);
+  };
+
+  const seekTo = (sec: number) => {
+    setPos(sec);
+    getEngine().seek(sec);
   };
 
   const step = (dir: 1 | -1, auto = false) => {
     if (!queue.length) return;
-    if (dir === 1 && shuffle) {
-      if (queue.length === 1) { setPos(0); setPlaying(true); return; }
-      let n = current;
-      while (n.id === current.id) n = queue[Math.floor(Math.random() * queue.length)];
-      setCurrent(n); setPos(0); setPlaying(true);
+    if (auto && dir === 1 && repeatRef.current === 'one') {
+      seekTo(0);
+      setPlaying(true);
+      void getEngine().play();
       return;
     }
-    if (dir === -1 && !auto && pos > 3) { setPos(0); return; }
+    if (dir === 1 && shuffle) {
+      if (queue.length === 1) { seekTo(0); setPlaying(true); void getEngine().play(); return; }
+      let n = current;
+      while (n.id === current.id) n = queue[Math.floor(Math.random() * queue.length)];
+      startTrack(n);
+      return;
+    }
+    if (dir === -1 && !auto && pos > 3) { seekTo(0); return; }
     const i = queue.findIndex((t) => t.id === current.id);
+    if (auto && dir === 1 && repeatRef.current === 'off' && i === queue.length - 1) {
+      getEngine().pause();
+      setPlaying(false);
+      seekTo(0);
+      return;
+    }
     const n = queue[(i + dir + queue.length) % queue.length];
-    setCurrent(n); setPos(0); setPlaying(true);
+    startTrack(n);
   };
   const stepRef = useRef(step);
   stepRef.current = step;
 
   useEffect(() => {
+    getEngine().onEnded = () => stepRef.current(1, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
     if (!playing) return;
-    const id = window.setInterval(() => setPos((p) => p + 0.25), 250);
+    const id = window.setInterval(() => {
+      if (audioOk) setPos(getEngine().getPos());
+      else setPos((p) => p + 0.25);
+    }, 250);
     return () => window.clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playing]);
 
   useEffect(() => {
-    if (pos >= current.seconds) stepRef.current(1, true);
-  }, [pos, current]);
+    if (!audioOk && pos >= current.seconds) stepRef.current(1, true);
+  }, [pos, current, audioOk]);
 
-  const activeLyric = useMemo(() => {
-    let idx = 0;
-    lyrics.forEach((l, i) => { if (pos >= l.at) idx = i; });
-    return idx;
-  }, [pos]);
+  const togglePlayRef = useRef(togglePlay);
+  togglePlayRef.current = togglePlay;
+  const seekToRef = useRef(seekTo);
+  seekToRef.current = seekTo;
+
+  /* Lock-screen / headset controls on the phone. */
+  useEffect(() => {
+    if (!('mediaSession' in navigator)) return;
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: current.title,
+      artist: current.artist,
+      album: current.album,
+    });
+    navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
+    navigator.mediaSession.setActionHandler('play', () => { if (!playing) togglePlayRef.current(); });
+    navigator.mediaSession.setActionHandler('pause', () => { if (playing) togglePlayRef.current(); });
+    navigator.mediaSession.setActionHandler('nexttrack', () => stepRef.current(1));
+    navigator.mediaSession.setActionHandler('previoustrack', () => stepRef.current(-1));
+    navigator.mediaSession.setActionHandler('seekto', (d) => { if (d.seekTime != null) seekToRef.current(d.seekTime); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current, playing]);
+
+  const trackLyrics = lyricsByTrack[current.id] ?? lyrics;
+  const activeLyric = Math.min(trackLyrics.length - 1, Math.floor((pos / Math.max(1, current.seconds)) * trackLyrics.length));
   const results = useMemo(
     () => tracks.filter((t) => (t.title + t.artist + t.album).toLowerCase().includes(query.toLowerCase())),
     [query],
@@ -288,7 +369,7 @@ export default function App() {
 
   const miniPlayer = (
     <div className="absolute inset-x-0 bottom-[76px] z-10 px-3">
-      <div className="overflow-hidden rounded-2xl bg-[#202020]/95 shadow-2xl ring-1 ring-white/10 backdrop-blur">
+      <div className="clay-soft overflow-hidden rounded-[22px]">
         <div className="flex min-h-[58px] w-full items-center gap-3 px-3 py-2">
           <button onClick={openPlayer} className="flex min-w-0 flex-1 items-center gap-3 text-left" aria-label="Buka pemutar">
             <Cover hue={current.hue} title={current.title} size={42} radius={9} />
@@ -305,7 +386,7 @@ export default function App() {
             <Icon name="heart" size={20} />
           </button>
           <button
-            onClick={() => setPlaying(!playing)}
+            onClick={togglePlay}
             aria-label={playing ? 'Jeda' : 'Putar'}
             className="flex h-11 w-11 shrink-0 items-center justify-center text-white transition-transform active:scale-90"
           >
@@ -469,7 +550,7 @@ export default function App() {
                     <li><span className="font-medium text-on">DJ konteks</span> — playlist dari mood dan aktivitas, alasannya kelihatan.</li>
                   </ul>
                   <p className="mt-4 text-[13px] leading-relaxed text-on-variant">Hasil brainstorm para bot di Discord. Dibangun setelah base ini disetujui.</p>
-                  <p className="mt-2 text-[13px] leading-relaxed text-on-variant">Catatan: preview ini kerangka aplikasi — semua data contoh, belum ada musik beneran.</p>
+                  <p className="mt-2 text-[13px] leading-relaxed text-on-variant">Catatan: datanya masih contoh, tapi tombol putarnya sekarang beneran bunyi — tiap lagu diaransemen generatif di browser (pad, bass, melodi), jadi bisa dites pakai speaker atau headset.</p>
                 </div>
               </div>
             )}
@@ -513,16 +594,18 @@ export default function App() {
               onClick={() => setAlbumLiked((m) => ({ ...m, [album.id]: !m[album.id] }))}
               aria-label={albumLiked[album.id] ? 'Batal sukai album' : 'Sukai album'}
               aria-pressed={!!albumLiked[album.id]}
-              className={`flex h-11 w-11 items-center justify-center rounded-full shadow-lg transition-transform active:scale-90 ${albumLiked[album.id] ? 'bg-[#2c2c2c] text-[var(--accent)]' : 'bg-[#232323] text-neutral-300'}`}
+              className={`flex h-11 w-11 items-center justify-center rounded-full transition-all active:scale-90 ${albumLiked[album.id] ? 'clay-inset text-[var(--accent)]' : 'clay text-neutral-300'}`}
             >
               <Icon name="heart" size={19} />
             </button>
-            <Artwork hue={album.hue} title={album.title} size={118} radius={18} />
+            <div className="clay-soft w-[120px] rounded-[22px] p-1.5">
+              <Artwork hue={album.hue} title={album.title} size={108} radius={16} />
+            </div>
             <button
               onClick={() => setAlbumDl((m) => ({ ...m, [album.id]: !m[album.id] }))}
               aria-label={albumDl[album.id] ? 'Hapus unduhan album' : 'Unduh album'}
               aria-pressed={!!albumDl[album.id]}
-              className={`flex h-11 w-11 items-center justify-center rounded-full shadow-lg transition-transform active:scale-90 ${albumDl[album.id] ? 'bg-[#2c2c2c] text-[var(--accent)]' : 'bg-[#232323] text-neutral-300'}`}
+              className={`flex h-11 w-11 items-center justify-center rounded-full transition-all active:scale-90 ${albumDl[album.id] ? 'clay-inset text-[var(--accent)]' : 'clay text-neutral-300'}`}
             >
               <Icon name={albumDl[album.id] ? 'check' : 'download'} size={19} />
             </button>
@@ -534,7 +617,7 @@ export default function App() {
                 const active = current.id === t.id;
                 return (
                   <li key={t.id} className="relative">
-                    <div className={`flex min-h-[56px] w-full items-center gap-3 rounded-2xl px-3 py-2 ${active ? 'bg-[#262626] shadow-lg' : ''}`}>
+                    <div className={`flex min-h-[56px] w-full items-center gap-3 rounded-[20px] px-3 py-2 ${active ? 'clay-soft' : ''}`}>
                       <button onClick={() => playTrack(t, albumList)} className="flex min-w-0 flex-1 items-center gap-3 text-left" aria-label={`Putar ${t.title}`}>
                         <span className="w-6 shrink-0 text-center">
                           {active && playing ? <EqBars /> : active ? <Icon name="pause" size={14} className="mx-auto text-white" /> : <span className="text-sm text-neutral-500">{i + 1}</span>}
@@ -568,7 +651,7 @@ export default function App() {
           </main>
 
           <div className="absolute inset-x-0 bottom-0 z-10 px-3 pb-4">
-            <div className="overflow-hidden rounded-2xl bg-[#202020]/95 shadow-2xl ring-1 ring-white/10 backdrop-blur">
+            <div className="clay-soft overflow-hidden rounded-[22px]">
               <div className="flex min-h-[58px] w-full items-center gap-3 px-3 py-2">
                 <button onClick={openPlayer} className="flex min-w-0 flex-1 items-center gap-3 text-left" aria-label="Buka pemutar">
                   <Cover hue={current.hue} title={current.title} size={42} radius={9} />
@@ -580,7 +663,7 @@ export default function App() {
                 <button onClick={() => toggleLike(current.id)} aria-label={liked[current.id] ? 'Batal sukai' : 'Sukai'} className={`flex h-11 w-11 shrink-0 items-center justify-center ${liked[current.id] ? 'text-[var(--accent)]' : 'text-neutral-300'}`}>
                   <Icon name="heart" size={20} />
                 </button>
-                <button onClick={() => setPlaying(!playing)} aria-label={playing ? 'Jeda' : 'Putar'} className="flex h-11 w-11 shrink-0 items-center justify-center text-white transition-transform active:scale-90">
+                <button onClick={togglePlay} aria-label={playing ? 'Jeda' : 'Putar'} className="flex h-11 w-11 shrink-0 items-center justify-center text-white transition-transform active:scale-90">
                   <Icon name={playing ? 'pause' : 'play'} size={24} />
                 </button>
               </div>
@@ -594,7 +677,7 @@ export default function App() {
 
       {/* ---------- NOW PLAYING ---------- */}
       {view === 'player' && (
-        <div className="absolute inset-0 z-20 flex flex-col px-6 pb-7 pt-5" style={{ background: 'linear-gradient(180deg, #1e1e1e 0%, #141414 45%, #0f0f0f 100%)' }}>
+        <div className="no-scrollbar absolute inset-0 z-20 flex flex-col overflow-y-auto px-6 pb-6 pt-4" style={{ background: 'linear-gradient(180deg, #1e1e1e 0%, #141414 45%, #0f0f0f 100%)' }}>
           <header className="relative flex items-center gap-2">
             <button onClick={() => { setView(playerFrom); setMenu(null); }} aria-label="Kembali" className="flex h-11 w-11 shrink-0 items-center justify-center text-neutral-300 transition-transform active:scale-90">
               <Icon name="chevLeft" size={22} />
@@ -612,28 +695,30 @@ export default function App() {
             )}
           </header>
 
-          <div className="mt-5 flex justify-center">
-            <Artwork hue={current.hue} title={current.title} size={Math.min(320, 340)} radius={22} big />
+          <div className="mt-3 flex justify-center">
+            <div className="clay-soft w-[min(232px,62vw)] rounded-[26px] p-2">
+              <Artwork hue={current.hue} title={current.title} size={216} radius={20} big />
+            </div>
           </div>
 
-          <div className="mt-7 text-center">
-            <h2 className="truncate text-[22px] font-semibold leading-tight text-white">{current.title}</h2>
-            <p className="mt-1 truncate text-[14px] text-neutral-400">{current.artist}</p>
+          <div className="mt-5 text-center">
+            <h2 className="truncate text-[20px] font-semibold leading-tight text-white">{current.title}</h2>
+            <p className="mt-0.5 truncate text-[13.5px] text-neutral-400">{current.artist}</p>
           </div>
 
-          <div className="mt-4">
-            <SeekBar value={pos} max={current.seconds} onSeek={(s) => setPos(s)} />
+          <div className="mt-3">
+            <SeekBar value={pos} max={current.seconds} onSeek={seekTo} />
             <div className="flex justify-between text-[11.5px] tabular-nums text-neutral-500">
               <span>{fmt(pos)}</span>
               <span>-{fmt(Math.max(0, current.seconds - pos))}</span>
             </div>
           </div>
 
-          <div className="mt-3 flex justify-center">
+          <div className="mt-2 flex justify-center">
             <ClickWheel
               playing={playing}
               shuffle={shuffle}
-              onToggle={() => setPlaying(!playing)}
+              onToggle={togglePlay}
               onNext={() => step(1)}
               onPrev={() => step(-1)}
               onShuffle={() => setShuffle(!shuffle)}
@@ -644,22 +729,69 @@ export default function App() {
             <button
               onClick={() => toggleLike(current.id)}
               aria-label={liked[current.id] ? 'Batal sukai' : 'Sukai'}
-              className={`flex h-11 w-11 items-center justify-center rounded-full bg-white/5 transition-transform active:scale-90 ${liked[current.id] ? 'text-[var(--accent)]' : 'text-neutral-300'}`}
+              aria-pressed={!!liked[current.id]}
+              className={`flex h-11 w-11 items-center justify-center rounded-full transition-all active:scale-90 ${liked[current.id] ? 'clay-inset text-[var(--accent)]' : 'clay-soft text-neutral-300'}`}
             >
               <Icon name="heart" size={19} />
             </button>
             <button
               onClick={() => setShowLyrics(!showLyrics)}
               aria-expanded={showLyrics}
-              className={`flex min-h-[44px] items-center rounded-full px-4 text-[13px] font-medium transition-colors ${showLyrics ? 'bg-white/10 text-white' : 'bg-white/5 text-neutral-300'}`}
+              className={`flex min-h-[44px] items-center rounded-full px-4 text-[13px] font-medium transition-all ${showLyrics ? 'clay-inset text-white' : 'clay-soft text-neutral-300'}`}
             >
               Lirik & chord
             </button>
+            <button
+              onClick={() => setRepeat(repeat === 'all' ? 'one' : repeat === 'one' ? 'off' : 'all')}
+              aria-label={repeat === 'one' ? 'Ulangi satu lagu' : repeat === 'all' ? 'Ulangi semua' : 'Ulangi mati'}
+              aria-pressed={repeat !== 'off'}
+              className={`relative flex h-11 w-11 items-center justify-center rounded-full transition-all active:scale-90 ${repeat !== 'off' ? 'clay-inset text-[var(--accent)]' : 'clay-soft text-neutral-300'}`}
+            >
+              <Icon name="repeat" size={19} />
+              {repeat === 'one' && <span className="absolute right-1 top-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[var(--accent)] text-[8px] font-bold text-black">1</span>}
+            </button>
+            <button
+              onClick={() => setShowQueue(!showQueue)}
+              aria-expanded={showQueue}
+              aria-label="Antrean putar"
+              className={`flex h-11 w-11 items-center justify-center rounded-full transition-all active:scale-90 ${showQueue ? 'clay-inset text-white' : 'clay-soft text-neutral-300'}`}
+            >
+              <Icon name="queue" size={19} />
+            </button>
           </div>
+
+          {showQueue && (
+            <div className="no-scrollbar mt-4 max-h-[220px] overflow-y-auto rounded-3xl bg-white/[0.04] p-3 ring-1 ring-white/5">
+              <p className="px-2 pb-2 pt-1 text-[11px] font-medium uppercase tracking-[0.16em] text-neutral-500">Antrean · {current.album}</p>
+              <ol className="space-y-0.5">
+                {queue.map((t, i) => {
+                  const active = current.id === t.id;
+                  return (
+                    <li key={t.id}>
+                      <button
+                        onClick={() => playTrack(t, queue)}
+                        className={`flex min-h-[48px] w-full items-center gap-3 rounded-2xl px-3 py-1.5 text-left ${active ? 'bg-[#262626]' : ''}`}
+                        aria-label={`Putar ${t.title}`}
+                      >
+                        <span className="w-6 shrink-0 text-center">
+                          {active && playing ? <EqBars /> : <span className="text-sm text-neutral-500">{i + 1}</span>}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className={`block truncate text-[14px] ${active ? 'font-semibold text-white' : 'text-neutral-200'}`}>{t.title}</span>
+                          <span className="block truncate text-[12px] text-neutral-500">{t.artist}</span>
+                        </span>
+                        <span className="shrink-0 text-[12px] text-neutral-500">{t.duration}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+          )}
 
           {showLyrics && (
             <div className="no-scrollbar mt-4 max-h-[180px] space-y-3 overflow-y-auto rounded-3xl bg-white/[0.04] p-5 ring-1 ring-white/5">
-              {lyrics.map((l, i) => (
+              {trackLyrics.map((l, i) => (
                 <div key={i} className={`transition-opacity duration-300 ${i === activeLyric ? '' : 'opacity-40'}`}>
                   {l.chord && <p className="text-[12px] font-semibold tracking-wide text-[var(--accent)]">{l.chord}</p>}
                   <p className={`text-[15px] leading-snug text-neutral-100 ${i === activeLyric ? 'font-semibold' : ''}`}>{l.text}</p>
