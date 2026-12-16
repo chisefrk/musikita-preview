@@ -19,7 +19,7 @@ const paths: Record<string, string> = {
   next: 'M6 6l8.5 6L6 18zM16 6h2v12h-2z',
   prev: 'M6 6h2v12H6zM18 6l-8.5 6L18 18z',
   heart: 'M12 21C7 16.5 3 13.3 3 9.3A4.8 4.8 0 0 1 7.8 4.5c1.7 0 3.2.9 4.2 2.2a5.3 5.3 0 0 1 4.2-2.2A4.8 4.8 0 0 1 21 9.3c0 4-4 7.2-9 11.7',
-  shuffle: 'M10.6 9.2 6.4 5H3V3h4l4.8 5.1zM21 3l-2.5 2.6L21 8.2V3M3 19h3.4l2.5-2.7-1.4-1.5L6.4 16H3zM13.4 14.8l2.4 2.6L21 21v-5.2l-2.5 2.6-2.3-2.5zM18.5 10.9l-3.9-4.1-1.5 1.5 4 4.2z',
+  shuffle: 'M10.59 9.17 5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.83 13.41l-1.41 1.41 3.17 3.17H9v2h10.59l-3.17 3.17 1.41 1.41L22.41 18l-7.58-7.59zM14.83 4.83l-1.41-1.41L22.41 12l-4.58 4.58-1.41-1.41L19.59 12l-4.76-4.76z',
   sun: 'M12 17a5 5 0 1 1 5-5 5 5 0 0 1-5 5m0-16 1.2 2.6h-2.4zm0 18 1.2 2.6h-2.4zM2 11h2.6v2H2zm17.4 0H22v2h-2.6zM4.2 3.4l2.3 1.6-1.3 1.9L2.9 5.3zm14.9 14.3 1.6 2.3-1.9 1.3-1.6-2.3zM19.8 3.4l1.6 2.3-2.3 1.6L17.8 5.4zM5.2 17.5l1.3 1.9-2.3 1.6-1.6-2.3z',
   moon: 'M20.6 14.2A8.5 8.5 0 0 1 9.8 3.4a.6.6 0 0 0-.8-.8 10.5 10.5 0 1 0 12.4 12.4.6.6 0 0 0-.8-.8',
   chevDown: 'M6 9l6 6 6-6-1.4-1.4L12 12.2 7.4 7.6z',
@@ -129,7 +129,13 @@ function ClickWheel({ playing, shuffle, onToggle, onNext, onPrev, onShuffle }: {
         aria-pressed={shuffle}
         className={`${btn} left-1/2 top-[4%] -translate-x-1/2 flex-col ${shuffle ? 'clay-inset' : ''}`}
       >
-        <Icon name="shuffle" size={20} className={shuffle ? 'text-[var(--accent)]' : 'text-neutral-400'} />
+        <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className={shuffle ? 'text-[var(--accent)]' : 'text-neutral-400'} aria-hidden="true">
+          <path d="M2 18h4l10-12h4" />
+          <path d="m18 2 4 4-4 4" />
+          <path d="M2 6h4l2.5 3" />
+          <path d="M14.5 15 16 18h4" />
+          <path d="m18 14 4 4-4 4" />
+        </svg>
         <span className={`mt-0.5 h-1.5 w-1.5 rounded-full ${shuffle ? 'bg-[var(--accent)]' : 'bg-transparent'}`} />
       </button>
       <button onClick={onPrev} aria-label="Sebelumnya" className={`${btn} left-[4%] top-1/2 -translate-y-1/2`}>
