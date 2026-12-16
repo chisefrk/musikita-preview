@@ -40,7 +40,7 @@ public class PlaybackService extends MediaSessionService {
                 .setConnectTimeoutMs(15000)
                 .setReadTimeoutMs(30000);
         player = new ExoPlayer.Builder(this)
-                .setMediaSourceFactory(new DefaultMediaSourceFactory(httpFactory))
+                .setMediaSourceFactory(new DefaultMediaSourceFactory(new ChunkedHttpDataSource.Factory(httpFactory)))
                 .setAudioAttributes(new AudioAttributes.Builder()
                         .setUsage(C.USAGE_MEDIA)
                         .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
