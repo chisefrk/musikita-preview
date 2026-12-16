@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { albums, albumTracks, coverGradient, lyrics, lyricsByTrack, tracks, type Track } from './data/dummy';
 import { GenerativeEngine } from './audio/engine';
-import { CATEGORIES, CATEGORY_QUERIES, FOR_YOU_QUERY, fetchAudioBlob, prefetchAudio, resolveDirectStream, upgradeThumb, ytSearch } from './data/yt';
+import { CATEGORIES, CATEGORY_QUERIES, FOR_YOU_QUERY, fetchAudioBlob, prefetchNextTrack, resolveDirectStream, upgradeThumb, ytSearch } from './data/yt';
 
 type Tab = 'home' | 'search' | 'library' | 'profile';
 type View = 'tabs' | 'album' | 'player';
@@ -272,6 +272,8 @@ export default function App() {
   /* Real-data state */
   const [demoMode, setDemoMode] = useState(false);
   const [streamFallback, setStreamFallback] = useState(false);
+  const [playSource, setPlaySource] = useState<'direct' | 'server' | 'demo' | null>(null);
+  const [directReason, setDirectReason] = useState('');
   const [streamLoading, setStreamLoading] = useState(0); // 0 = tidak memuat, 1-100 = persen unduh lagu
   const loadSeqRef = useRef(0);
   const [homeData, setHomeData] = useState<Record<string, Track[]>>({});
@@ -328,6 +330,8 @@ export default function App() {
     setPlaying(true);
     playingRef.current = true;
     setStreamFallback(false);
+    setPlaySource(null);
+    setDirectReason('');
     playedRef.current = true;
     loadedIdRef.current = t.id;
     /* Riwayat putar (Putar lagi) */
@@ -347,13 +351,14 @@ export default function App() {
         const list = queueRef.current;
         const idx = list.findIndex((x) => x.id === t.id);
         const next = list.length ? list[(idx + 1) % list.length] : undefined;
-        if (next?.videoId && next.id !== t.id) prefetchAudio(next.videoId);
+        if (next?.videoId && next.id !== t.id) prefetchNextTrack(next.videoId);
       };
       const viaBlob = () => {
         void fetchAudioBlob(t.videoId!, (pct) => { if (loadSeqRef.current === seq) setStreamLoading(Math.max(1, pct)); })
           .then((url) => {
             if (loadSeqRef.current !== seq) return;
             setStreamLoading(0);
+            setPlaySource('server');
             audio.src = url;
             audio.currentTime = 0;
             if (playingRef.current) void audio.play().catch(() => { /* error event → fallback */ });
@@ -365,11 +370,12 @@ export default function App() {
          Gagal resolve → jalur blob server; gagal di tengah jalan → onStreamError
          mencoba blob sebelum jatuh ke mesin generatif. */
       void resolveDirectStream(t.videoId!)
-        .then((direct) => {
+        .then(({ url: direct, reason }) => {
           if (loadSeqRef.current !== seq) return;
-          if (!direct) { viaBlob(); return; }
+          if (!direct) { setDirectReason(reason); viaBlob(); return; }
           directRef.current = true;
           setStreamLoading(0);
+          setPlaySource('direct');
           audio.src = direct;
           audio.currentTime = 0;
           if (playingRef.current) void audio.play().catch(() => { /* error event → blob */ });
@@ -378,6 +384,7 @@ export default function App() {
         .catch(() => { if (loadSeqRef.current === seq) viaBlob(); });
     } else {
       modeRef.current = 'engine';
+      setPlaySource('demo');
       if (audio) { audio.pause(); audio.removeAttribute('src'); }
       getEngine().load(t, true);
     }
@@ -396,6 +403,8 @@ export default function App() {
         .then((url) => {
           if (loadSeqRef.current !== seq || !audio) return;
           setStreamLoading(0);
+          setPlaySource('server');
+          setDirectReason('stream langsung terputus');
           audio.src = url;
           audio.currentTime = 0;
           if (playingRef.current) void audio.play().catch(() => { /* error event → generatif */ });
@@ -406,6 +415,7 @@ export default function App() {
     /* Stream gagal total: lanjutkan lagu yang sama dengan mesin generatif. */
     modeRef.current = 'engine';
     setStreamFallback(true);
+    setPlaySource('demo');
     const audio = audioRef.current;
     if (audio) { audio.pause(); audio.removeAttribute('src'); }
     loadedIdRef.current = current.id;
@@ -716,6 +726,9 @@ export default function App() {
           <div className="h-full bg-[var(--accent)] transition-[width] duration-300" style={{ width: `${streamLoading > 0 ? streamLoading : progress}%` }} />
         </div>
         {streamLoading > 0 && <p className="px-4 pb-1 text-[10px] text-neutral-400" role="status">memuat lagu asli… {streamLoading}%</p>}
+        {streamLoading === 0 && playSource === 'direct' && <p className="px-4 pb-1 text-[10px] text-[var(--accent)]" role="status">● streaming langsung</p>}
+        {streamLoading === 0 && playSource === 'server' && <p className="px-4 pb-1 text-[10px] text-neutral-400" role="status">● via server</p>}
+        {streamLoading === 0 && playSource === 'demo' && <p className="px-4 pb-1 text-[10px] text-neutral-500" role="status">● mode demo sintetis</p>}
       </div>
     </div>
   );
@@ -1170,9 +1183,11 @@ export default function App() {
             </button>
           </div>
 
-          <p className="mt-3 text-center text-[10px] tracking-wide text-neutral-600">Musikita preview · v11</p>
+          <p className="mt-3 text-center text-[10px] tracking-wide text-neutral-600">Musikita preview · v12</p>
           {streamLoading > 0 && <p className="mt-1 text-center text-[11px] text-neutral-400" role="status">memuat lagu asli… {streamLoading}%</p>}
-          {streamFallback && <p className="mt-1 text-center text-[11px] text-neutral-500" role="status">stream gagal, mode demo</p>}
+          {playSource === 'direct' && <p className="mt-1 text-center text-[11px] text-[var(--accent)]" role="status">● streaming langsung dari YouTube (cara Metrolist)</p>}
+          {playSource === 'server' && <p className="mt-1 text-center text-[11px] text-neutral-400" role="status">● via server{directReason && directReason !== 'web' ? ` · langsung gagal: ${directReason}` : ''}</p>}
+          {playSource === 'demo' && <p className="mt-1 text-center text-[11px] text-neutral-500" role="status">{streamFallback ? 'stream gagal, mode demo sintetis' : '● mode demo sintetis'}</p>}
 
           {showQueue && (
             <div className="no-scrollbar mt-4 max-h-[220px] overflow-y-auto rounded-3xl bg-white/[0.04] p-3 ring-1 ring-white/5">

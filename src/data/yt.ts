@@ -144,10 +144,17 @@ async function getVisitorData(): Promise<string> {
   return visitorDataCache
 }
 
-export async function resolveDirectStream(videoId: string): Promise<string | null> {
-  if (!Capacitor.isNativePlatform()) return null
+export interface DirectResult {
+  url: string | null
+  /* Alasan jalur langsung tidak dipakai — ditampilkan di UI supaya
+     kegagalan tidak diam-diam (mis. LOGIN_REQUIRED, HTTP 403). */
+  reason: string
+}
+
+export async function resolveDirectStream(videoId: string): Promise<DirectResult> {
+  if (!Capacitor.isNativePlatform()) return { url: null, reason: 'web' }
   const hit = directCache.get(videoId)
-  if (hit && hit.expires > Date.now()) return hit.url
+  if (hit && hit.expires > Date.now()) return { url: hit.url, reason: 'cache' }
   try {
     const vd = await getVisitorData()
     const res = await CapacitorHttp.post({
@@ -161,22 +168,36 @@ export async function resolveDirectStream(videoId: string): Promise<string | nul
         contentCheckOk: true,
       },
     })
+    if (res.status !== 200) return { url: null, reason: `HTTP ${res.status}` }
     const json = typeof res.data === 'string' ? JSON.parse(res.data) : res.data
-    if (json?.playabilityStatus?.status !== 'OK') return null
+    const ps = json?.playabilityStatus
+    if (ps?.status !== 'OK') return { url: null, reason: ps?.reason || ps?.status || 'status tidak OK' }
     const formats = (json?.streamingData?.adaptiveFormats || []).filter(
       (f: { mimeType?: string; url?: string }) => f && typeof f.mimeType === 'string' && f.mimeType.startsWith('audio') && f.url,
     )
-    if (!formats.length) return null
+    if (!formats.length) return { url: null, reason: 'format audio kosong' }
     formats.sort((a: { mimeType: string; bitrate?: number }, b: { mimeType: string; bitrate?: number }) => {
       const mp4 = (f: { mimeType: string }) => (f.mimeType.includes('mp4') ? 0 : 1)
       return mp4(a) - mp4(b) || (b.bitrate || 0) - (a.bitrate || 0)
     })
     const ttl = Math.min(parseInt(json?.streamingData?.expiresInSeconds, 10) || 5400, 5400)
     directCache.set(videoId, { url: formats[0].url, expires: Date.now() + ttl * 1000 })
-    return formats[0].url as string
+    return { url: formats[0].url as string, reason: 'OK' }
   } catch {
-    return null
+    return { url: null, reason: 'jaringan' }
   }
+}
+
+/* Prefetch lagu berikutnya tanpa mengunduh penuh di native:
+   cukup hangatkan cache URL langsung (satu request kecil).
+   Di web jalur langsung mustahil, jadi tetap unduh blob seperti v10. */
+export function prefetchNextTrack(videoId?: string): void {
+  if (!videoId) return
+  if (Capacitor.isNativePlatform()) {
+    void resolveDirectStream(videoId).catch(() => { /* prefetch gagal: abaikan */ })
+    return
+  }
+  prefetchAudio(videoId)
 }
 
 export function prefetchAudio(videoId?: string): void {
