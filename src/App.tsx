@@ -1109,7 +1109,7 @@ export default function App() {
             </button>
           </div>
 
-          <p className="mt-3 text-center text-[10px] tracking-wide text-neutral-600">Musikita preview · v9</p>
+          <p className="mt-3 text-center text-[10px] tracking-wide text-neutral-600">Musikita preview · v9.1</p>
           {streamFallback && <p className="mt-1 text-center text-[11px] text-neutral-500" role="status">stream gagal, mode demo</p>}
 
           {showQueue && (
