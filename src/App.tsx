@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { albums, albumTracks, coverGradient, lyrics, lyricsByTrack, tracks, type Track } from './data/dummy';
 import { GenerativeEngine } from './audio/engine';
-import { CATEGORIES, CATEGORY_QUERIES, FOR_YOU_QUERY, streamUrl, upgradeThumb, ytSearch } from './data/yt';
+import { CATEGORIES, CATEGORY_QUERIES, FOR_YOU_QUERY, fetchAudioBlob, prefetchAudio, upgradeThumb, ytSearch } from './data/yt';
 
 type Tab = 'home' | 'search' | 'library' | 'profile';
 type View = 'tabs' | 'album' | 'player';
@@ -272,6 +272,8 @@ export default function App() {
   /* Real-data state */
   const [demoMode, setDemoMode] = useState(false);
   const [streamFallback, setStreamFallback] = useState(false);
+  const [streamLoading, setStreamLoading] = useState(0); // 0 = tidak memuat, 1-100 = persen unduh lagu
+  const loadSeqRef = useRef(0);
   const [homeData, setHomeData] = useState<Record<string, Track[]>>({});
   const [homeLoading, setHomeLoading] = useState(true);
   const [forYou, setForYou] = useState<Track[]>([]);
@@ -295,6 +297,9 @@ export default function App() {
   };
   const repeatRef = useRef(repeat);
   repeatRef.current = repeat;
+  const queueRef = useRef(queue);
+  queueRef.current = queue;
+  const playingRef = useRef(false);
 
   useEffect(() => {
     document.documentElement.classList.toggle('light', light);
@@ -320,6 +325,7 @@ export default function App() {
     setPos(0);
     setDuration(t.seconds || 0);
     setPlaying(true);
+    playingRef.current = true;
     setStreamFallback(false);
     playedRef.current = true;
     loadedIdRef.current = t.id;
@@ -333,9 +339,22 @@ export default function App() {
     if (t.videoId && !demoMode && audio) {
       modeRef.current = 'stream';
       getEngine().pause();
-      audio.src = streamUrl(t.videoId);
-      audio.currentTime = 0;
-      void audio.play().catch(() => { /* error event → fallback */ });
+      const seq = ++loadSeqRef.current;
+      setStreamLoading(1);
+      void fetchAudioBlob(t.videoId, (pct) => { if (loadSeqRef.current === seq) setStreamLoading(Math.max(1, pct)); })
+        .then((url) => {
+          if (loadSeqRef.current !== seq) return;
+          setStreamLoading(0);
+          audio.src = url;
+          audio.currentTime = 0;
+          if (playingRef.current) void audio.play().catch(() => { /* error event → fallback */ });
+          /* Siapkan lagu berikutnya di latar agar perpindahan instan. */
+          const list = queueRef.current;
+          const idx = list.findIndex((x) => x.id === t.id);
+          const next = list.length ? list[(idx + 1) % list.length] : undefined;
+          if (next?.videoId && next.id !== t.id) prefetchAudio(next.videoId);
+        })
+        .catch(() => { if (loadSeqRef.current === seq) { setStreamLoading(0); onStreamError(); } });
     } else {
       modeRef.current = 'engine';
       if (audio) { audio.pause(); audio.removeAttribute('src'); }
@@ -383,8 +402,10 @@ export default function App() {
     if (playing) {
       pausePlayback();
       setPlaying(false);
+      playingRef.current = false;
       return;
     }
+    playingRef.current = true;
     if (loadedIdRef.current !== current.id) {
       startTrack(current);
       return;
@@ -653,8 +674,9 @@ export default function App() {
           </button>
         </div>
         <div className="h-[2px] bg-white/10">
-          <div className="h-full bg-white/80 transition-[width] duration-300" style={{ width: `${progress}%` }} />
+          <div className="h-full bg-[var(--accent)] transition-[width] duration-300" style={{ width: `${streamLoading > 0 ? streamLoading : progress}%` }} />
         </div>
+        {streamLoading > 0 && <p className="px-4 pb-1 text-[10px] text-neutral-400" role="status">memuat lagu asli… {streamLoading}%</p>}
       </div>
     </div>
   );
@@ -1109,7 +1131,8 @@ export default function App() {
             </button>
           </div>
 
-          <p className="mt-3 text-center text-[10px] tracking-wide text-neutral-600">Musikita preview · v9.1</p>
+          <p className="mt-3 text-center text-[10px] tracking-wide text-neutral-600">Musikita preview · v10</p>
+          {streamLoading > 0 && <p className="mt-1 text-center text-[11px] text-neutral-400" role="status">memuat lagu asli… {streamLoading}%</p>}
           {streamFallback && <p className="mt-1 text-center text-[11px] text-neutral-500" role="status">stream gagal, mode demo</p>}
 
           {showQueue && (
