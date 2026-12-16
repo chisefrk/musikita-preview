@@ -115,19 +115,19 @@ function ClickWheel({ playing, shuffle, onToggle, onNext, onPrev, onShuffle }: {
   playing: boolean; shuffle: boolean;
   onToggle: () => void; onNext: () => void; onPrev: () => void; onShuffle: () => void;
 }) {
-  const btn = 'absolute flex h-12 w-12 items-center justify-center rounded-full text-neutral-200 transition-all duration-150 active:scale-90';
+  const btn = 'absolute flex h-11 w-11 items-center justify-center rounded-full text-neutral-200 transition-all duration-150 active:scale-90';
   return (
     <div className="clay relative aspect-square w-[min(236px,62vw,27dvh)] rounded-full">
       {/* center hole */}
       <div
-        className="clay-inset absolute left-1/2 top-1/2 aspect-square w-[36%] -translate-x-1/2 -translate-y-1/2 rounded-full"
+        className="clay-inset absolute left-1/2 top-1/2 aspect-square w-[29%] -translate-x-1/2 -translate-y-1/2 rounded-full"
         aria-hidden
       />
       <button
         onClick={onShuffle}
         aria-label={shuffle ? 'Matikan acak' : 'Acak'}
         aria-pressed={shuffle}
-        className={`${btn} left-1/2 top-[7%] -translate-x-1/2 flex-col ${shuffle ? 'clay-inset' : ''}`}
+        className={`${btn} left-1/2 top-[5%] -translate-x-1/2 flex-col ${shuffle ? 'clay-inset' : ''}`}
       >
         <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className={shuffle ? 'text-[var(--accent)]' : 'text-neutral-400'} aria-hidden="true">
           <path d="M2 18h4l10-12h4" />
