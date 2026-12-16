@@ -1016,7 +1016,7 @@ export default function App() {
         preload="auto"
         onTimeUpdate={(e) => { if (modeRef.current === 'stream') setPos(e.currentTarget.currentTime); }}
         onLoadedMetadata={(e) => { if (modeRef.current === 'stream' && Number.isFinite(e.currentTarget.duration)) setDuration(e.currentTarget.duration); }}
-        onEnded={() => { if (modeRef.current === 'stream') stepRef.current(1, true); }}
+        onEnded={(e) => { if (modeRef.current === 'stream' && e.currentTarget.src !== SILENT_WAV) stepRef.current(1, true); }}
         onWaiting={() => { if (modeRef.current === 'stream') setStreamBuffering(true); }}
         onPlaying={() => { failCountRef.current = 0; setPlayNotice(''); setStreamBuffering(false); }}
         onError={onStreamError}
