@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { albums, albumTracks, coverGradient, lyrics, lyricsByTrack, tracks, type Track } from './data/dummy';
 import { GenerativeEngine } from './audio/engine';
-import { CATEGORIES, CATEGORY_QUERIES, FOR_YOU_QUERY, IS_NATIVE, fetchAudioBlob, prefetchNextTrack, resolveDirectStream, upgradeThumb, ytSearch } from './data/yt';
+import { CATEGORIES, CATEGORY_QUERIES, FOR_YOU_QUERY, IS_NATIVE, fetchAudioBlob, fetchNativeAudioBlob, prefetchNextTrack, resolveDirectStream, upgradeThumb, ytSearch } from './data/yt';
+
+const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
 
 type Tab = 'home' | 'search' | 'library' | 'profile';
 type View = 'tabs' | 'album' | 'player';
@@ -275,8 +277,11 @@ export default function App() {
   const [reloadKey, setReloadKey] = useState(0);
   const [playNotice, setPlayNotice] = useState('');
   const failCountRef = useRef(0);
+  const unlockedRef = useRef(false);
+  const blobTriedRef = useRef(false);
+  const watchdogRef = useRef<number | undefined>(undefined);
   const [, setStreamFallback] = useState(false);
-  const [playSource, setPlaySource] = useState<'direct' | 'server' | 'demo' | null>(null);
+  const [, setPlaySource] = useState<'direct' | 'server' | 'demo' | null>(null);
   const [directReason, setDirectReason] = useState('');
   const [streamLoading, setStreamLoading] = useState(0); // 0 = tidak memuat, 1-100 = persen unduh lagu
   const loadSeqRef = useRef(0);
@@ -351,6 +356,15 @@ export default function App() {
       const seq = ++loadSeqRef.current;
       setStreamLoading(1);
       directRef.current = false;
+      blobTriedRef.current = false;
+      /* Unlock elemen audio di dalam gesture klik: WebView Android menolak
+         play() yang dipanggil setelah await resolve (kehilangan konteks
+         gesture) — priming dengan WAV senyap membuat play berikutnya lolos. */
+      if (!unlockedRef.current) {
+        unlockedRef.current = true;
+        audio.src = SILENT_WAV;
+        void audio.play().then(() => audio.pause()).catch(() => { /* tetap lanjut */ });
+      }
       const prefetchNext = () => {
         const list = queueRef.current;
         const idx = list.findIndex((x) => x.id === t.id);
@@ -383,11 +397,20 @@ export default function App() {
             return;
           }
           directRef.current = true;
-          setStreamLoading(0);
           setPlaySource('direct');
           audio.src = direct;
           audio.currentTime = 0;
-          if (playingRef.current) void audio.play().catch(() => { /* error event → blob */ });
+          audio.load();
+          const tryPlay = () => { if (playingRef.current && loadSeqRef.current === seq) void audio.play().catch(() => { /* dicoba lagi saat canplay */ }); };
+          audio.addEventListener('canplay', function onCan() { audio.removeEventListener('canplay', onCan); if (loadSeqRef.current === seq) { setStreamLoading(0); tryPlay(); } });
+          tryPlay();
+          /* Watchdog: URL langsung tidak kunjung memberi data (mis. UA WebView
+             ditolak googlevideo) → jatuh ke fetch native per potongan. */
+          window.clearTimeout(watchdogRef.current);
+          watchdogRef.current = window.setTimeout(() => {
+            if (loadSeqRef.current !== seq || audio.readyState >= 2) return;
+            if (IS_NATIVE && !blobTriedRef.current) { void nativeBlobFallback(t, seq); }
+          }, 6000);
           prefetchNext();
         })
         .catch(() => { if (loadSeqRef.current === seq) { if (IS_NATIVE) { setStreamLoading(0); skipAfterFailure('jaringan'); } else viaBlob(); } });
@@ -396,6 +419,26 @@ export default function App() {
       setPlaySource('demo');
       if (audio) { audio.pause(); audio.removeAttribute('src'); }
       getEngine().load(t, true);
+    }
+  };
+
+  const nativeBlobFallback = async (t: Track, seq: number) => {
+    blobTriedRef.current = true;
+    const audio = audioRef.current;
+    if (!audio || !t.videoId) return;
+    setStreamLoading(1);
+    try {
+      const url = await fetchNativeAudioBlob(t.videoId, (pct) => { if (loadSeqRef.current === seq) setStreamLoading(Math.max(1, pct)); });
+      if (loadSeqRef.current !== seq) return;
+      setStreamLoading(0);
+      setPlaySource('direct');
+      audio.src = url;
+      audio.currentTime = 0;
+      audio.load();
+      if (playingRef.current) void audio.play().catch(() => { /* canplay akan mencoba lagi */ });
+      audio.addEventListener('canplay', function onCan() { audio.removeEventListener('canplay', onCan); if (loadSeqRef.current === seq && playingRef.current) void audio.play().catch(() => {}); });
+    } catch (e) {
+      if (loadSeqRef.current === seq) { setStreamLoading(0); skipAfterFailure(e instanceof Error ? e.message : 'jaringan'); }
     }
   };
 
@@ -414,7 +457,11 @@ export default function App() {
 
   const onStreamError = () => {
     if (modeRef.current !== 'stream') return;
-    if (IS_NATIVE) { skipAfterFailure(directReason || 'stream terputus'); return; }
+    if (IS_NATIVE) {
+      if (!blobTriedRef.current && current.videoId) { void nativeBlobFallback(current, ++loadSeqRef.current); return; }
+      skipAfterFailure(directReason || 'stream terputus');
+      return;
+    }
     /* Web: streaming langsung gagal di tengah jalan → coba jalur blob server. */
     if (directRef.current && current.videoId && !demoMode) {
       directRef.current = false;
@@ -762,12 +809,6 @@ export default function App() {
             <Icon name={playing ? 'pause' : 'play'} size={24} />
           </button>
         </div>
-        <div className="h-[2px] bg-white/10">
-          <div className="h-full bg-[var(--accent)] transition-[width] duration-300" style={{ width: `${streamLoading > 0 ? streamLoading : progress}%` }} />
-        </div>
-        {streamLoading > 0 && <p className="px-4 pb-1 text-[10px] text-neutral-400" role="status">memuat lagu asli… {streamLoading}%</p>}
-        {streamLoading === 0 && playSource === 'direct' && <p className="px-4 pb-1 text-[10px] text-[var(--accent)]" role="status">● streaming langsung</p>}
-        {streamLoading === 0 && playSource === 'server' && <p className="px-4 pb-1 text-[10px] text-neutral-400" role="status">● via server</p>}
       </div>
     </div>
   );
@@ -1128,7 +1169,7 @@ export default function App() {
             <button onClick={() => { setView(playerFrom); setMenu(null); }} aria-label="Kembali" className="flex h-11 w-11 shrink-0 items-center justify-center text-neutral-300 transition-transform active:scale-90">
               <Icon name="chevLeft" size={22} />
             </button>
-            <p className="min-w-0 flex-1 truncate text-center text-[11px] font-medium uppercase tracking-[0.2em] text-neutral-400">{current.album}</p>
+            <p className="min-w-0 flex-1" aria-hidden />
             <button onClick={() => setMenu(menu?.kind === 'player' ? null : { kind: 'player' })} aria-label="Menu pemutar" className="flex h-11 w-11 shrink-0 items-center justify-center text-neutral-300 transition-transform active:scale-90">
               <Icon name="dotsV" size={20} />
             </button>
@@ -1211,10 +1252,7 @@ export default function App() {
             </button>
           </div>
 
-          <p className="mt-3 text-center text-[10px] tracking-wide text-neutral-600">Musikita preview · v15</p>
           {streamLoading > 0 && <p className="mt-1 text-center text-[11px] text-neutral-400" role="status">memuat lagu asli… {streamLoading}%</p>}
-          {playSource === 'direct' && <p className="mt-1 text-center text-[11px] text-[var(--accent)]" role="status">● streaming langsung dari YouTube (cara Metrolist)</p>}
-          {playSource === 'server' && <p className="mt-1 text-center text-[11px] text-neutral-400" role="status">● via server{directReason && directReason !== 'web' ? ` · langsung gagal: ${directReason}` : ''}</p>}
 
           {showQueue && (
             <div className="no-scrollbar mt-4 max-h-[220px] overflow-y-auto rounded-3xl bg-white/[0.04] p-3 ring-1 ring-white/5">

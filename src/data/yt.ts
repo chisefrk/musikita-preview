@@ -224,6 +224,70 @@ export interface DirectResult {
   /* Alasan jalur langsung tidak dipakai — ditampilkan di UI supaya
      kegagalan tidak diam-diam (mis. LOGIN_REQUIRED, HTTP 403). */
   reason: string
+  mime?: string
+}
+
+const directMimeCache = new Map<string, string>()
+
+function base64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64)
+  const out = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
+  return out
+}
+
+/* Cadangan native bila <audio> tidak bisa memutar URL googlevideo langsung
+   (mis. UA WebView ditolak): ambil audio per potongan Range lewat request
+   native dengan UA VR, rakit jadi Blob lokal. Tetap on-device, tanpa server. */
+export async function fetchNativeAudioBlob(videoId: string, onProgress?: (pct: number) => void): Promise<string> {
+  const hit = blobCache.get(videoId)
+  if (hit) return hit
+  const { url, reason, mime } = await resolveDirectStream(videoId)
+  if (!url) throw new Error(reason)
+  const CHUNK = 1024 * 1024
+  const head = await CapacitorHttp.get({
+    url,
+    headers: { 'User-Agent': VR_UA, Range: `bytes=0-${CHUNK - 1}` },
+    responseType: 'arraybuffer',
+  })
+  if (head.status !== 206 && head.status !== 200) throw new Error(`HTTP ${head.status}`)
+  const cr = (head.headers?.['content-range'] || head.headers?.['Content-Range'] || '') as string
+  const total = parseInt((cr.match(/\/(\d+)$/) || [])[1] || '0', 10)
+  const first = typeof head.data === 'string' ? base64ToBytes(head.data) : new Uint8Array(head.data as ArrayBuffer)
+  if (!total || total <= first.length) {
+    const blobUrl = URL.createObjectURL(new Blob([first.buffer as ArrayBuffer], { type: mime || 'audio/mp4' }))
+    blobCache.set(videoId, blobUrl)
+    return blobUrl
+  }
+  const parts: Uint8Array[] = [first]
+  let done = first.length
+  const ranges: [number, number][] = []
+  for (let a = CHUNK; a < total; a += CHUNK) ranges.push([a, Math.min(a + CHUNK - 1, total - 1)])
+  let idx = 0
+  const worker = async () => {
+    while (idx < ranges.length) {
+      const my = idx++
+      const [a, b] = ranges[my]
+      let ok = false
+      for (let attempt = 0; attempt < 3 && !ok; attempt++) {
+        try {
+          const res = await CapacitorHttp.get({ url, headers: { 'User-Agent': VR_UA, Range: `bytes=${a}-${b}` }, responseType: 'arraybuffer' })
+          if (res.status !== 206 && res.status !== 200) continue
+          const bytes = typeof res.data === 'string' ? base64ToBytes(res.data) : new Uint8Array(res.data as ArrayBuffer)
+          parts[my + 1] = bytes
+          done += bytes.length
+          onProgress?.(Math.min(99, Math.floor((done / total) * 100)))
+          ok = true
+        } catch { /* coba lagi */ }
+      }
+      if (!ok) throw new Error('potongan gagal')
+    }
+  }
+  await Promise.all([worker(), worker(), worker()])
+  const blobUrl = URL.createObjectURL(new Blob(parts.map((p) => p.buffer as ArrayBuffer), { type: mime || 'audio/mp4' }))
+  blobCache.set(videoId, blobUrl)
+  onProgress?.(100)
+  return blobUrl
 }
 
 const PLAYER_CLIENTS = [
@@ -235,7 +299,7 @@ const PLAYER_CLIENTS = [
 export async function resolveDirectStream(videoId: string): Promise<DirectResult> {
   if (!Capacitor.isNativePlatform()) return { url: null, reason: 'web' }
   const hit = directCache.get(videoId)
-  if (hit && hit.expires > Date.now()) return { url: hit.url, reason: 'cache' }
+  if (hit && hit.expires > Date.now()) return { url: hit.url, reason: 'cache', mime: directMimeCache.get(videoId) }
   let lastReason = 'jaringan'
   for (let round = 0; round < 2; round++) {
     const vd = await getVisitorData(round > 0).catch(() => '')
@@ -266,7 +330,9 @@ export async function resolveDirectStream(videoId: string): Promise<DirectResult
         })
         const ttl = Math.min(parseInt(json?.streamingData?.expiresInSeconds, 10) || 5400, 5400)
         directCache.set(videoId, { url: formats[0].url, expires: Date.now() + ttl * 1000 })
-        return { url: formats[0].url as string, reason: 'OK' }
+        const mime = ((formats[0].mimeType as string).split(';')[0] || 'audio/mp4').trim()
+        directMimeCache.set(videoId, mime)
+        return { url: formats[0].url as string, reason: 'OK', mime }
       } catch {
         lastReason = 'jaringan'
       }
