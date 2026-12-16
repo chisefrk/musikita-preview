@@ -392,7 +392,7 @@ export default function App() {
       const seq = ++loadSeqRef.current;
       const audio = audioRef.current;
       setStreamLoading(1);
-      void fetchAudioBlob(t.videoId, (pct) => { if (loadSeqRef.current === seq) setStreamLoading(Math.max(1, pct)); })
+      void fetchAudioBlob(t.videoId!, (pct) => { if (loadSeqRef.current === seq) setStreamLoading(Math.max(1, pct)); })
         .then((url) => {
           if (loadSeqRef.current !== seq || !audio) return;
           setStreamLoading(0);
