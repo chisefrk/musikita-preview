@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { albums, coverGradient, genres, lyrics, playlists, tracks, type Track } from './data/dummy';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { albums, albumTracks, coverGradient, genres, lyrics, playlists, tracks, type Album, type Track } from './data/dummy';
 
 type Tab = 'home' | 'search' | 'library' | 'profile';
+type View = 'tabs' | 'album' | 'player';
+type MenuState = null | { kind: 'player' } | { kind: 'album' } | { kind: 'track'; id: string };
 
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
-/* Inline SVG icon set (ui-ux-pro-max rule: no emoji as icons). */
+/* Inline SVG icon set (no emoji as icons). */
 const paths: Record<string, string> = {
   home: 'M3 10.5 12 3l9 7.5V21a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z',
   search: 'M10 2a8 8 0 1 0 4.9 14.3l5 5 1.5-1.4-5-5A8 8 0 0 0 10 2m0 2a6 6 0 1 1 0 12 6 6 0 0 1 0-12',
@@ -17,12 +19,14 @@ const paths: Record<string, string> = {
   prev: 'M6 6h2v12H6zM18 6l-8.5 6L18 18z',
   heart: 'M12 21C7 16.5 3 13.3 3 9.3A4.8 4.8 0 0 1 7.8 4.5c1.7 0 3.2.9 4.2 2.2a5.3 5.3 0 0 1 4.2-2.2A4.8 4.8 0 0 1 21 9.3c0 4-4 7.2-9 11.7',
   shuffle: 'M10.6 9.2 6.4 5H3V3h4l4.8 5.1zM21 3l-2.5 2.6L21 8.2V3M3 19h3.4l2.5-2.7-1.4-1.5L6.4 16H3zM13.4 14.8l2.4 2.6L21 21v-5.2l-2.5 2.6-2.3-2.5zM18.5 10.9l-3.9-4.1-1.5 1.5 4 4.2z',
-  repeat: 'M7 7h10v3l4-4-4-4v3H5v6h2zM17 17H7v-3l-4 4 4 4v-3h12v-6h-2z',
   sun: 'M12 17a5 5 0 1 1 5-5 5 5 0 0 1-5 5m0-16 1.2 2.6h-2.4zm0 18 1.2 2.6h-2.4zM2 11h2.6v2H2zm17.4 0H22v2h-2.6zM4.2 3.4l2.3 1.6-1.3 1.9L2.9 5.3zm14.9 14.3 1.6 2.3-1.9 1.3-1.6-2.3zM19.8 3.4l1.6 2.3-2.3 1.6L17.8 5.4zM5.2 17.5l1.3 1.9-2.3 1.6-1.6-2.3z',
   moon: 'M20.6 14.2A8.5 8.5 0 0 1 9.8 3.4a.6.6 0 0 0-.8-.8 10.5 10.5 0 1 0 12.4 12.4.6.6 0 0 0-.8-.8',
-  chevron: 'M6 9l6 6 6-6-1.4-1.4L12 12.2 7.4 7.6z',
-  plus: 'M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z',
+  chevDown: 'M6 9l6 6 6-6-1.4-1.4L12 12.2 7.4 7.6z',
+  chevLeft: 'M15.4 5.4 8.8 12l6.6 6.6-1.5 1.5L5.8 12l8.1-8.1z',
+  dotsV: 'M12 5a1.8 1.8 0 1 0 0-3.6A1.8 1.8 0 0 0 12 5m0 8.8a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6m0 8.8a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6',
+  download: 'M11 3h2v9.2l3.2-3.2 1.4 1.4L12 16 6.4 10.4 7.8 9 11 12.2zM5 19h14v2H5z',
   check: 'M9.5 16.2 5.3 12l-1.4 1.4 5.6 5.6 11-11L19.1 6.6z',
+  plus: 'M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z',
 };
 
 function Icon({ name, size = 22, className = '' }: { name: string; size?: number; className?: string }) {
@@ -33,15 +37,147 @@ function Icon({ name, size = 22, className = '' }: { name: string; size?: number
   );
 }
 
-function Cover({ hue, title, size = 48, radius = 12 }: { hue: number; title: string; size?: number; radius?: number }) {
+/* iPod-style combined play/pause glyph; the inactive half dims. */
+function PlayPauseGlyph({ playing, className = '' }: { playing: boolean; className?: string }) {
+  return (
+    <svg width="36" height="22" viewBox="0 0 36 22" fill="currentColor" className={className} aria-hidden="true">
+      <path d="M3 3v16l11-8z" opacity={playing ? 0.35 : 1} />
+      <rect x="18" y="3" width="4.5" height="16" opacity={playing ? 1 : 0.35} />
+      <rect x="25.5" y="3" width="4.5" height="16" opacity={playing ? 1 : 0.35} />
+    </svg>
+  );
+}
+
+/* Abstract CSS/SVG artwork — gradient + soft shapes + initial. No real artist photos. */
+function Artwork({ hue, title, size, radius = 16, big = false }: { hue: number; title: string; size: number; radius?: number; big?: boolean }) {
   return (
     <div
-      className="flex shrink-0 items-center justify-center font-display text-white shadow-inner"
-      style={{ width: size, height: size, borderRadius: radius, background: coverGradient(hue), fontSize: size * 0.36 }}
+      className="relative shrink-0 overflow-hidden shadow-2xl"
+      style={{ width: `min(${size}px, 100%)`, aspectRatio: '1', borderRadius: radius, background: coverGradient(hue) }}
       aria-hidden
     >
-      {title.charAt(0)}
+      <svg className="absolute inset-0 h-full w-full" viewBox="0 0 100 100" preserveAspectRatio="none">
+        <circle cx="78" cy="18" r="26" fill="rgba(255,255,255,0.16)" />
+        <circle cx="18" cy="82" r="34" fill="rgba(0,0,0,0.18)" />
+        <path d="M0 74 Q 25 62 50 72 T 100 68 V100 H0 Z" fill="rgba(0,0,0,0.22)" />
+        <path d="M0 82 Q 30 72 55 80 T 100 78 V100 H0 Z" fill="rgba(0,0,0,0.28)" />
+      </svg>
+      <div className="absolute inset-0 flex items-center justify-center font-display text-white/90" style={{ fontSize: size * (big ? 0.34 : 0.36) }}>
+        {title.charAt(0)}
+      </div>
+      <div className="pointer-events-none absolute inset-0" style={{ boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.18), inset 0 -18px 30px rgba(0,0,0,0.25)' }} />
     </div>
+  );
+}
+
+function Cover({ hue, title, size = 48, radius = 12 }: { hue: number; title: string; size?: number; radius?: number }) {
+  return <Artwork hue={hue} title={title} size={size} radius={radius} />;
+}
+
+/* Thin seek bar with knob — click or drag to seek. */
+function SeekBar({ value, max, onSeek }: { value: number; max: number; onSeek: (sec: number) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [dragging, setDragging] = useState(false);
+  const pct = max > 0 ? Math.min(100, (value / max) * 100) : 0;
+
+  const seekFromClientX = (clientX: number) => {
+    const el = ref.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (clientX - r.left) / r.width));
+    onSeek(ratio * max);
+  };
+
+  return (
+    <div
+      ref={ref}
+      role="slider"
+      aria-label="Progres lagu"
+      aria-valuemin={0}
+      aria-valuemax={Math.round(max)}
+      aria-valuenow={Math.round(value)}
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === 'ArrowRight') onSeek(Math.min(max, value + 5));
+        if (e.key === 'ArrowLeft') onSeek(Math.max(0, value - 5));
+      }}
+      onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); setDragging(true); seekFromClientX(e.clientX); }}
+      onPointerMove={(e) => { if (dragging) seekFromClientX(e.clientX); }}
+      onPointerUp={() => setDragging(false)}
+      onPointerCancel={() => setDragging(false)}
+      className="group relative flex h-6 cursor-pointer touch-none items-center"
+    >
+      <div className="relative h-[3px] w-full rounded-full bg-white/15">
+        <div className="absolute inset-y-0 left-0 rounded-full bg-white/85" style={{ width: `${pct}%` }} />
+        <div
+          className={`absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-neutral-200 shadow transition-transform ${dragging ? 'scale-125' : 'group-hover:scale-110'}`}
+          style={{ left: `${pct}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
+/* The iPod-style circular control wheel from the reference. */
+function ClickWheel({ playing, shuffle, onToggle, onNext, onPrev, onShuffle }: {
+  playing: boolean; shuffle: boolean;
+  onToggle: () => void; onNext: () => void; onPrev: () => void; onShuffle: () => void;
+}) {
+  const btn = 'absolute flex h-16 w-16 items-center justify-center rounded-full text-neutral-200 transition-transform duration-150 active:scale-90';
+  return (
+    <div
+      className="relative aspect-square w-[min(300px,76vw)] rounded-full"
+      style={{
+        background: 'linear-gradient(160deg, #262626 0%, #1c1c1c 55%, #171717 100%)',
+        boxShadow: '0 22px 44px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.07), inset 0 -14px 28px rgba(0,0,0,0.4)',
+      }}
+    >
+      {/* center hole */}
+      <div
+        className="absolute left-1/2 top-1/2 aspect-square w-[36%] -translate-x-1/2 -translate-y-1/2 rounded-full"
+        style={{ background: '#121212', boxShadow: 'inset 0 3px 10px rgba(0,0,0,0.8), inset 0 -1px 0 rgba(255,255,255,0.05)' }}
+        aria-hidden
+      />
+      <button onClick={onShuffle} aria-label={shuffle ? 'Matikan acak' : 'Acak'} aria-pressed={shuffle} className={`${btn} left-1/2 top-[5%] -translate-x-1/2 flex-col`}>
+        <Icon name="shuffle" size={22} className={shuffle ? 'text-white' : 'text-neutral-400'} />
+        <span className={`mt-0.5 h-1 w-1 rounded-full ${shuffle ? 'bg-[var(--accent)]' : 'bg-transparent'}`} />
+      </button>
+      <button onClick={onPrev} aria-label="Sebelumnya" className={`${btn} left-[4%] top-1/2 -translate-y-1/2`}>
+        <Icon name="prev" size={26} />
+      </button>
+      <button onClick={onNext} aria-label="Berikutnya" className={`${btn} right-[4%] top-1/2 -translate-y-1/2`}>
+        <Icon name="next" size={26} />
+      </button>
+      <button onClick={onToggle} aria-label={playing ? 'Jeda' : 'Putar'} className={`${btn} bottom-[5%] left-1/2 -translate-x-1/2`}>
+        <PlayPauseGlyph playing={playing} />
+      </button>
+    </div>
+  );
+}
+
+function EqBars() {
+  return (
+    <span className="flex h-3.5 items-end gap-[2.5px]" aria-hidden>
+      <span className="animate-eq-1 w-[3px] rounded-full bg-white" style={{ height: '40%' }} />
+      <span className="animate-eq-2 w-[3px] rounded-full bg-white" style={{ height: '80%' }} />
+      <span className="animate-eq-3 w-[3px] rounded-full bg-white" style={{ height: '55%' }} />
+    </span>
+  );
+}
+
+function MenuCard({ children, className = '' }: { children: ReactNode; className?: string }) {
+  return (
+    <div className={`z-30 min-w-[190px] overflow-hidden rounded-2xl bg-[#2a2a2a] py-1.5 shadow-2xl ring-1 ring-white/10 ${className}`}>
+      {children}
+    </div>
+  );
+}
+
+function MenuItem({ label, onClick, danger = false }: { label: string; onClick: () => void; danger?: boolean }) {
+  return (
+    <button onClick={onClick} className={`flex min-h-[44px] w-full items-center px-4 text-left text-sm ${danger ? 'text-red-300' : 'text-neutral-100'} transition-colors hover:bg-white/5`}>
+      {label}
+    </button>
   );
 }
 
@@ -65,31 +201,60 @@ function TrackRow({ t, active, onPlay }: { t: Track; active: boolean; onPlay: (t
 export default function App() {
   const [tab, setTab] = useState<Tab>('home');
   const [light, setLight] = useState(false);
+  const [view, setView] = useState<View>('tabs');
+  const [albumId, setAlbumId] = useState('a1');
+  const [playerFrom, setPlayerFrom] = useState<'tabs' | 'album'>('tabs');
+  const [queue, setQueue] = useState<Track[]>(() => albumTracks('Rumah Paling Jauh'));
   const [current, setCurrent] = useState<Track>(tracks[0]);
-  const [playerOpen, setPlayerOpen] = useState(false);
   const [playing, setPlaying] = useState(false);
-  const [pos, setPos] = useState(0);
-  const [liked, setLiked] = useState<Record<string, boolean>>({ t1: true, t3: true });
+  const [pos, setPos] = useState(20);
+  const [shuffle, setShuffle] = useState(false);
+  const [liked, setLiked] = useState<Record<string, boolean>>({ t1: true, t3: true, t10: true });
+  const [albumLiked, setAlbumLiked] = useState<Record<string, boolean>>({});
+  const [albumDl, setAlbumDl] = useState<Record<string, boolean>>({});
+  const [showLyrics, setShowLyrics] = useState(false);
+  const [menu, setMenu] = useState<MenuState>(null);
   const [query, setQuery] = useState('');
-  const timer = useRef<number | null>(null);
 
   useEffect(() => {
     document.documentElement.classList.toggle('light', light);
     document.documentElement.classList.toggle('dark', !light);
   }, [light]);
 
-  useEffect(() => {
-    if (playing) {
-      timer.current = window.setInterval(() => setPos((p) => (p + 1 > current.seconds ? 0 : p + 1)), 1000);
-    }
-    return () => { if (timer.current) window.clearInterval(timer.current); };
-  }, [playing, current]);
-
-  const play = (t: Track) => { setCurrent(t); setPos(0); setPlaying(true); };
-  const step = (dir: 1 | -1) => {
-    const i = tracks.findIndex((t) => t.id === current.id);
-    play(tracks[(i + dir + tracks.length) % tracks.length]);
+  const playTrack = (t: Track, q?: Track[]) => {
+    setQueue(q && q.length ? q : albumTracks(t.album).length ? albumTracks(t.album) : tracks);
+    setCurrent(t);
+    setPos(0);
+    setPlaying(true);
   };
+
+  const step = (dir: 1 | -1, auto = false) => {
+    if (!queue.length) return;
+    if (dir === 1 && shuffle) {
+      if (queue.length === 1) { setPos(0); setPlaying(true); return; }
+      let n = current;
+      while (n.id === current.id) n = queue[Math.floor(Math.random() * queue.length)];
+      setCurrent(n); setPos(0); setPlaying(true);
+      return;
+    }
+    if (dir === -1 && !auto && pos > 3) { setPos(0); return; }
+    const i = queue.findIndex((t) => t.id === current.id);
+    const n = queue[(i + dir + queue.length) % queue.length];
+    setCurrent(n); setPos(0); setPlaying(true);
+  };
+  const stepRef = useRef(step);
+  stepRef.current = step;
+
+  useEffect(() => {
+    if (!playing) return;
+    const id = window.setInterval(() => setPos((p) => p + 0.25), 250);
+    return () => window.clearInterval(id);
+  }, [playing]);
+
+  useEffect(() => {
+    if (pos >= current.seconds) stepRef.current(1, true);
+  }, [pos, current]);
+
   const activeLyric = useMemo(() => {
     let idx = 0;
     lyrics.forEach((l, i) => { if (pos >= l.at) idx = i; });
@@ -99,7 +264,13 @@ export default function App() {
     () => tracks.filter((t) => (t.title + t.artist + t.album).toLowerCase().includes(query.toLowerCase())),
     [query],
   );
-  const progress = Math.round((pos / current.seconds) * 100);
+  const progress = Math.min(100, (pos / current.seconds) * 100);
+  const album: Album = albums.find((a) => a.id === albumId) ?? albums[0];
+  const albumList = albumTracks(album.title);
+
+  const openAlbum = (id: string) => { setAlbumId(id); setView('album'); setMenu(null); };
+  const openPlayer = () => { setPlayerFrom(view === 'album' ? 'album' : 'tabs'); setView('player'); setMenu(null); };
+  const toggleLike = (id: string) => setLiked((m) => ({ ...m, [id]: !m[id] }));
 
   const navBtn = (id: Tab, icon: string, label: string) => (
     <button
@@ -115,249 +286,388 @@ export default function App() {
     </button>
   );
 
+  const miniPlayer = (
+    <div className="absolute inset-x-0 bottom-[76px] z-10 px-3">
+      <div className="overflow-hidden rounded-2xl bg-[#202020]/95 shadow-2xl ring-1 ring-white/10 backdrop-blur">
+        <div className="flex min-h-[58px] w-full items-center gap-3 px-3 py-2">
+          <button onClick={openPlayer} className="flex min-w-0 flex-1 items-center gap-3 text-left" aria-label="Buka pemutar">
+            <Cover hue={current.hue} title={current.title} size={42} radius={9} />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-medium text-white">{current.title}</span>
+              <span className="block truncate text-[12px] text-neutral-400">{current.artist}</span>
+            </span>
+          </button>
+          <button
+            onClick={() => toggleLike(current.id)}
+            aria-label={liked[current.id] ? 'Batal sukai' : 'Sukai'}
+            className={`flex h-11 w-11 shrink-0 items-center justify-center transition-colors ${liked[current.id] ? 'text-[var(--accent)]' : 'text-neutral-300'}`}
+          >
+            <Icon name="heart" size={20} />
+          </button>
+          <button
+            onClick={() => setPlaying(!playing)}
+            aria-label={playing ? 'Jeda' : 'Putar'}
+            className="flex h-11 w-11 shrink-0 items-center justify-center text-white transition-transform active:scale-90"
+          >
+            <Icon name={playing ? 'pause' : 'play'} size={24} />
+          </button>
+        </div>
+        <div className="h-[2px] bg-white/10">
+          <div className="h-full bg-white/80 transition-[width] duration-300" style={{ width: `${progress}%` }} />
+        </div>
+      </div>
+    </div>
+  );
+
   return (
-    <div className="mx-auto flex h-dvh w-full max-w-[430px] flex-col bg-bg shadow-2xl">
-      <header className="flex items-center justify-between px-5 pb-1 pt-5">
-        <h1 className="font-display text-[26px] leading-none text-on">Musikita</h1>
-        <button
-          onClick={() => setLight(!light)}
-          aria-label={light ? 'Mode gelap' : 'Mode terang'}
-          className="flex h-11 w-11 items-center justify-center rounded-full bg-surface-2 text-on transition-colors duration-200 hover:bg-surface-3"
-        >
-          <Icon name={light ? 'moon' : 'sun'} size={20} />
-        </button>
-      </header>
+    <div className="relative mx-auto flex h-dvh w-full max-w-[430px] flex-col overflow-hidden bg-bg shadow-2xl">
+      {/* ---------- TABS SHELL ---------- */}
+      {view === 'tabs' && (
+        <>
+          <header className="flex items-center justify-between px-5 pb-1 pt-5">
+            <h1 className="font-display text-[26px] leading-none text-on">Musikita</h1>
+            <button
+              onClick={() => setLight(!light)}
+              aria-label={light ? 'Mode gelap' : 'Mode terang'}
+              className="flex h-11 w-11 items-center justify-center rounded-full bg-surface-2 text-on transition-colors duration-200 hover:bg-surface-3"
+            >
+              <Icon name={light ? 'moon' : 'sun'} size={20} />
+            </button>
+          </header>
 
-      <main className="no-scrollbar flex-1 overflow-y-auto px-5 pb-44 pt-2">
-        {tab === 'home' && (
-          <div className="space-y-7">
-            <section>
-              <h2 className="text-[24px] font-semibold leading-snug">Selamat sore, Chise.</h2>
-            </section>
-            <section>
-              <h3 className="mb-3 font-semibold">Putar lagi</h3>
-              <div className="grid grid-cols-2 gap-2.5">
-                {tracks.slice(0, 4).map((t) => (
-                  <button
-                    key={t.id}
-                    onClick={() => play(t)}
-                    className="flex min-h-[56px] items-center gap-2.5 rounded-xl bg-surface-low p-2 text-left transition-colors duration-200 hover:bg-surface-2"
-                  >
-                    <Cover hue={t.hue} title={t.title} size={40} radius={12} />
-                    <span className="min-w-0">
-                      <span className="block truncate text-[13px] font-medium leading-tight">{t.title}</span>
-                      <span className="block truncate text-[12px] text-on-variant">{t.artist}</span>
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </section>
-            <section>
-              <h3 className="mb-3 font-semibold">Album pilihan</h3>
-              <div className="no-scrollbar -mx-5 flex gap-4 overflow-x-auto px-5">
-                {albums.map((a) => (
-                  <div key={a.id} className="w-[132px] shrink-0">
-                    <Cover hue={a.hue} title={a.title} size={132} radius={16} />
-                    <p className="mt-2 truncate text-sm font-medium">{a.title}</p>
-                    <p className="truncate text-[13px] text-on-variant">{a.artist} · {a.year}</p>
+          <main className="no-scrollbar flex-1 overflow-y-auto px-5 pb-44 pt-2">
+            {tab === 'home' && (
+              <div className="space-y-7">
+                <section>
+                  <h2 className="text-[24px] font-semibold leading-snug">Selamat sore, Chise.</h2>
+                </section>
+                <section>
+                  <h3 className="mb-3 font-semibold">Putar lagi</h3>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {tracks.slice(0, 4).map((t) => (
+                      <button
+                        key={t.id}
+                        onClick={() => playTrack(t)}
+                        className="flex min-h-[56px] items-center gap-2.5 rounded-xl bg-surface-low p-2 text-left transition-colors duration-200 hover:bg-surface-2"
+                      >
+                        <Cover hue={t.hue} title={t.title} size={40} radius={12} />
+                        <span className="min-w-0">
+                          <span className="block truncate text-[13px] font-medium leading-tight">{t.title}</span>
+                          <span className="block truncate text-[12px] text-on-variant">{t.artist}</span>
+                        </span>
+                      </button>
+                    ))}
                   </div>
-                ))}
+                </section>
+                <section>
+                  <h3 className="mb-3 font-semibold">Album pilihan</h3>
+                  <div className="no-scrollbar -mx-5 flex gap-4 overflow-x-auto px-5">
+                    {albums.map((a) => (
+                      <button key={a.id} onClick={() => openAlbum(a.id)} className="w-[132px] shrink-0 text-left" aria-label={`Buka album ${a.title}`}>
+                        <Cover hue={a.hue} title={a.title} size={132} radius={16} />
+                        <p className="mt-2 truncate text-sm font-medium">{a.title}</p>
+                        <p className="truncate text-[13px] text-on-variant">{a.artist} · {a.year}</p>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+                <section>
+                  <h3 className="mb-2 font-semibold">Lagu untukmu</h3>
+                  <div className="space-y-1">
+                    {tracks.map((t) => (
+                      <TrackRow key={t.id} t={t} active={current.id === t.id} onPlay={(tr) => playTrack(tr)} />
+                    ))}
+                  </div>
+                </section>
               </div>
-            </section>
-            <section>
-              <h3 className="mb-2 font-semibold">Lagu untukmu</h3>
-              <div className="space-y-1">
-                {tracks.map((t) => (
-                  <TrackRow key={t.id} t={t} active={current.id === t.id} onPlay={play} />
-                ))}
-              </div>
-            </section>
-          </div>
-        )}
+            )}
 
-        {tab === 'search' && (
-          <div className="space-y-5">
-            <div className="flex items-center gap-2 rounded-full bg-surface-2 px-4">
-              <Icon name="search" size={19} className="shrink-0 text-on-variant" />
-              <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Cari lagu, artis, album"
-                aria-label="Cari lagu, artis, album"
-                className="min-h-[48px] w-full bg-transparent text-[15px] text-on outline-none placeholder:text-on-variant"
-              />
-            </div>
-            <div>
-              <h3 className="mb-3 font-semibold">Jelajahi genre</h3>
-              <div className="flex flex-wrap gap-2">
-                {genres.map((g) => (
-                  <button key={g} onClick={() => setQuery('')} className="min-h-[44px] rounded-full bg-primary-container px-4 text-sm font-medium text-on-primary-container transition-colors duration-200 hover:opacity-90">
-                    {g}
+            {tab === 'search' && (
+              <div className="space-y-5">
+                <div className="flex items-center gap-2 rounded-full bg-surface-2 px-4">
+                  <Icon name="search" size={19} className="shrink-0 text-on-variant" />
+                  <input
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Cari lagu, artis, album"
+                    aria-label="Cari lagu, artis, album"
+                    className="min-h-[48px] w-full bg-transparent text-[15px] text-on outline-none placeholder:text-on-variant"
+                  />
+                </div>
+                <div>
+                  <h3 className="mb-3 font-semibold">Jelajahi genre</h3>
+                  <div className="flex flex-wrap gap-2">
+                    {genres.map((g) => (
+                      <button key={g} onClick={() => setQuery('')} className="min-h-[44px] rounded-full bg-primary-container px-4 text-sm font-medium text-on-primary-container transition-colors duration-200 hover:opacity-90">
+                        {g}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  {results.map((t) => (
+                    <TrackRow key={t.id} t={t} active={current.id === t.id} onPlay={(tr) => playTrack(tr)} />
+                  ))}
+                  {results.length === 0 && <p className="py-8 text-center text-sm text-on-variant">Tidak ketemu di data contoh ini. Coba kata lain.</p>}
+                </div>
+              </div>
+            )}
+
+            {tab === 'library' && (
+              <div className="space-y-6">
+                <div>
+                  <h2 className="mb-2 text-lg font-semibold">Pustaka kamu</h2>
+                  <div className="space-y-1">
+                    {playlists.map((p) => (
+                      <button key={p.id} onClick={() => playTrack(tracks[0])} className="flex min-h-[64px] w-full items-center gap-3 rounded-2xl px-3 py-2 text-left transition-colors duration-200 hover:bg-surface-2">
+                        <Cover hue={p.hue} title={p.title} size={56} radius={14} />
+                        <span className="flex-1">
+                          <span className="block text-[15px] font-medium">{p.title}</span>
+                          <span className="block text-[13px] text-on-variant">{p.desc} · {p.count} lagu</span>
+                        </span>
+                        <Icon name="chevDown" size={20} className="-rotate-90 text-on-variant" />
+                      </button>
+                    ))}
+                  </div>
+                  <button className="mt-3 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-surface-2 text-sm font-medium text-on transition-colors duration-200 hover:bg-surface-3">
+                    <Icon name="plus" size={18} /> Playlist baru
                   </button>
-                ))}
+                </div>
+                <div>
+                  <h3 className="mb-2 font-semibold">Album kamu</h3>
+                  <div className="space-y-1">
+                    {albums.map((a) => (
+                      <button key={a.id} onClick={() => openAlbum(a.id)} className="flex min-h-[64px] w-full items-center gap-3 rounded-2xl px-3 py-2 text-left transition-colors duration-200 hover:bg-surface-2">
+                        <Cover hue={a.hue} title={a.title} size={56} radius={14} />
+                        <span className="flex-1">
+                          <span className="block text-[15px] font-medium">{a.title}</span>
+                          <span className="block text-[13px] text-on-variant">{a.artist} · {albumTracks(a.title).length} lagu</span>
+                        </span>
+                        <Icon name="chevDown" size={20} className="-rotate-90 text-on-variant" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
-            </div>
-            <div className="space-y-1">
-              {results.map((t) => (
-                <TrackRow key={t.id} t={t} active={current.id === t.id} onPlay={play} />
-              ))}
-              {results.length === 0 && <p className="py-8 text-center text-sm text-on-variant">Tidak ketemu di data contoh ini. Coba kata lain.</p>}
-            </div>
-          </div>
-        )}
+            )}
 
-        {tab === 'library' && (
-          <div className="space-y-2">
-            <h2 className="mb-2 text-lg font-semibold">Pustaka kamu</h2>
-            {playlists.map((p) => (
-              <button key={p.id} className="flex min-h-[64px] w-full items-center gap-3 rounded-2xl px-3 py-2 text-left transition-colors duration-200 hover:bg-surface-2">
-                <Cover hue={p.hue} title={p.title} size={56} radius={14} />
-                <span className="flex-1">
-                  <span className="block text-[15px] font-medium">{p.title}</span>
-                  <span className="block text-[13px] text-on-variant">{p.desc} · {p.count} lagu</span>
-                </span>
-                <Icon name="chevron" size={20} className="-rotate-90 text-on-variant" />
-              </button>
-            ))}
-            <button className="mt-3 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-surface-2 text-sm font-medium text-on transition-colors duration-200 hover:bg-surface-3">
-              <Icon name="plus" size={18} /> Playlist baru
+            {tab === 'profile' && (
+              <div className="space-y-5">
+                <div className="flex items-center gap-4">
+                  <div className="flex h-16 w-16 items-center justify-center rounded-full bg-primary-container font-display text-2xl text-on-primary-container">C</div>
+                  <div>
+                    <p className="text-lg font-semibold">Chise</p>
+                    <p className="text-sm text-on-variant">Penjelajah awal Musikita</p>
+                  </div>
+                </div>
+                <div className="rounded-3xl bg-surface p-5">
+                  <h3 className="font-semibold">Segera hadir</h3>
+                  <ul className="mt-3 space-y-3 text-sm leading-relaxed text-on-variant">
+                    <li><span className="font-medium text-on">Mode Belajar</span> — loop A–B per baris, pisah vokal dan instrumen buat latihan.</li>
+                    <li><span className="font-medium text-on">Lirik pintar</span> — terjemahan per kata dan mode belajar bahasa.</li>
+                    <li><span className="font-medium text-on">Dengar bareng</span> — listening party yang sinkron, antrean kolaboratif.</li>
+                    <li><span className="font-medium text-on">DJ konteks</span> — playlist dari mood dan aktivitas, alasannya kelihatan.</li>
+                  </ul>
+                  <p className="mt-4 text-[13px] leading-relaxed text-on-variant">Hasil brainstorm para bot di Discord. Dibangun setelah base ini disetujui.</p>
+                  <p className="mt-2 text-[13px] leading-relaxed text-on-variant">Catatan: preview ini kerangka aplikasi — semua data contoh, belum ada musik beneran.</p>
+                </div>
+              </div>
+            )}
+          </main>
+
+          {miniPlayer}
+
+          <nav className="safe-bottom absolute inset-x-0 bottom-0 flex items-center justify-around bg-surface px-2 py-1.5">
+            {navBtn('home', 'home', 'Beranda')}
+            {navBtn('search', 'search', 'Cari')}
+            {navBtn('library', 'library', 'Pustaka')}
+            {navBtn('profile', 'user', 'Profil')}
+          </nav>
+        </>
+      )}
+
+      {/* ---------- ALBUM SCREEN ---------- */}
+      {view === 'album' && (
+        <div className="absolute inset-0 z-20 flex flex-col" style={{ background: 'linear-gradient(180deg, #1d1d1d 0%, #141414 40%, #101010 100%)' }}>
+          <header className="relative flex items-center gap-2 px-3 pb-1 pt-5">
+            <button onClick={() => { setView('tabs'); setMenu(null); }} aria-label="Kembali" className="flex h-11 w-11 shrink-0 items-center justify-center text-neutral-300 transition-transform active:scale-90">
+              <Icon name="chevLeft" size={22} />
+            </button>
+            <p className="min-w-0 flex-1 truncate text-center text-[11px] font-medium uppercase tracking-[0.16em] text-neutral-400">
+              {album.artist} • {album.title}
+            </p>
+            <button onClick={() => setMenu(menu?.kind === 'album' ? null : { kind: 'album' })} aria-label="Menu album" className="flex h-11 w-11 shrink-0 items-center justify-center text-neutral-300 transition-transform active:scale-90">
+              <Icon name="dotsV" size={20} />
+            </button>
+            {menu?.kind === 'album' && (
+              <MenuCard className="absolute right-4 top-16">
+                <MenuItem label="Putar semua" onClick={() => { if (albumList[0]) playTrack(albumList[0], albumList); setMenu(null); }} />
+                <MenuItem label="Acak putar" onClick={() => { setShuffle(true); if (albumList.length) playTrack(albumList[Math.floor(Math.random() * albumList.length)], albumList); setMenu(null); }} />
+                <MenuItem label={albumLiked[album.id] ? 'Batal sukai album' : 'Sukai album'} onClick={() => { setAlbumLiked((m) => ({ ...m, [album.id]: !m[album.id] })); setMenu(null); }} />
+              </MenuCard>
+            )}
+          </header>
+
+          <div className="flex items-center justify-center gap-6 px-6 pb-2 pt-4">
+            <button
+              onClick={() => setAlbumLiked((m) => ({ ...m, [album.id]: !m[album.id] }))}
+              aria-label={albumLiked[album.id] ? 'Batal sukai album' : 'Sukai album'}
+              aria-pressed={!!albumLiked[album.id]}
+              className={`flex h-11 w-11 items-center justify-center rounded-full shadow-lg transition-transform active:scale-90 ${albumLiked[album.id] ? 'bg-[#2c2c2c] text-[var(--accent)]' : 'bg-[#232323] text-neutral-300'}`}
+            >
+              <Icon name="heart" size={19} />
+            </button>
+            <Artwork hue={album.hue} title={album.title} size={118} radius={18} />
+            <button
+              onClick={() => setAlbumDl((m) => ({ ...m, [album.id]: !m[album.id] }))}
+              aria-label={albumDl[album.id] ? 'Hapus unduhan album' : 'Unduh album'}
+              aria-pressed={!!albumDl[album.id]}
+              className={`flex h-11 w-11 items-center justify-center rounded-full shadow-lg transition-transform active:scale-90 ${albumDl[album.id] ? 'bg-[#2c2c2c] text-[var(--accent)]' : 'bg-[#232323] text-neutral-300'}`}
+            >
+              <Icon name={albumDl[album.id] ? 'check' : 'download'} size={19} />
             </button>
           </div>
-        )}
 
-        {tab === 'profile' && (
-          <div className="space-y-5">
-            <div className="flex items-center gap-4">
-              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-primary-container font-display text-2xl text-on-primary-container">C</div>
-              <div>
-                <p className="text-lg font-semibold">Chise</p>
-                <p className="text-sm text-on-variant">Penjelajah awal Musikita</p>
+          <main className="no-scrollbar flex-1 overflow-y-auto px-4 pb-28 pt-3" onClick={() => { if (menu?.kind === 'track') setMenu(null); }}>
+            <ol className="space-y-0.5">
+              {albumList.map((t, i) => {
+                const active = current.id === t.id;
+                return (
+                  <li key={t.id} className="relative">
+                    <div className={`flex min-h-[56px] w-full items-center gap-3 rounded-2xl px-3 py-2 ${active ? 'bg-[#262626] shadow-lg' : ''}`}>
+                      <button onClick={() => playTrack(t, albumList)} className="flex min-w-0 flex-1 items-center gap-3 text-left" aria-label={`Putar ${t.title}`}>
+                        <span className="w-6 shrink-0 text-center">
+                          {active && playing ? <EqBars /> : active ? <Icon name="pause" size={14} className="mx-auto text-white" /> : <span className="text-sm text-neutral-500">{i + 1}</span>}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className={`block truncate text-[15px] ${active ? 'font-semibold text-white' : 'font-medium text-neutral-100'}`}>{t.title}</span>
+                          <span className="block truncate text-[12.5px] text-neutral-500">{t.artist}</span>
+                        </span>
+                      </button>
+                      <span className="shrink-0 text-[12px] text-neutral-500">{t.duration}</span>
+                      <button
+                        onClick={(e) => { e.stopPropagation(); setMenu(menu?.kind === 'track' && menu.id === t.id ? null : { kind: 'track', id: t.id }); }}
+                        aria-label={`Menu ${t.title}`}
+                        className="flex h-11 w-9 shrink-0 items-center justify-center text-neutral-400 transition-transform active:scale-90"
+                      >
+                        <Icon name="dotsV" size={17} />
+                      </button>
+                    </div>
+                    {menu?.kind === 'track' && menu.id === t.id && (
+                      <MenuCard className="absolute right-2 top-full">
+                        <MenuItem label="Putar" onClick={() => { playTrack(t, albumList); setMenu(null); }} />
+                        <MenuItem label="Putar & buka pemutar" onClick={() => { playTrack(t, albumList); setMenu(null); setPlayerFrom('album'); setView('player'); }} />
+                        <MenuItem label={liked[t.id] ? 'Batal sukai' : 'Sukai'} onClick={() => { toggleLike(t.id); setMenu(null); }} />
+                      </MenuCard>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+            {albumList.length === 0 && <p className="py-10 text-center text-sm text-neutral-500">Belum ada lagu contoh untuk album ini.</p>}
+          </main>
+
+          <div className="absolute inset-x-0 bottom-0 z-10 px-3 pb-4">
+            <div className="overflow-hidden rounded-2xl bg-[#202020]/95 shadow-2xl ring-1 ring-white/10 backdrop-blur">
+              <div className="flex min-h-[58px] w-full items-center gap-3 px-3 py-2">
+                <button onClick={openPlayer} className="flex min-w-0 flex-1 items-center gap-3 text-left" aria-label="Buka pemutar">
+                  <Cover hue={current.hue} title={current.title} size={42} radius={9} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium text-white">{current.title}</span>
+                    <span className="block truncate text-[12px] text-neutral-400">{current.artist}</span>
+                  </span>
+                </button>
+                <button onClick={() => toggleLike(current.id)} aria-label={liked[current.id] ? 'Batal sukai' : 'Sukai'} className={`flex h-11 w-11 shrink-0 items-center justify-center ${liked[current.id] ? 'text-[var(--accent)]' : 'text-neutral-300'}`}>
+                  <Icon name="heart" size={20} />
+                </button>
+                <button onClick={() => setPlaying(!playing)} aria-label={playing ? 'Jeda' : 'Putar'} className="flex h-11 w-11 shrink-0 items-center justify-center text-white transition-transform active:scale-90">
+                  <Icon name={playing ? 'pause' : 'play'} size={24} />
+                </button>
               </div>
-            </div>
-            <div className="rounded-3xl bg-surface p-5">
-              <h3 className="font-semibold">Segera hadir</h3>
-              <ul className="mt-3 space-y-3 text-sm leading-relaxed text-on-variant">
-                <li><span className="font-medium text-on">Mode Belajar</span> — loop A–B per baris, pisah vokal dan instrumen buat latihan.</li>
-                <li><span className="font-medium text-on">Lirik pintar</span> — terjemahan per kata dan mode belajar bahasa.</li>
-                <li><span className="font-medium text-on">Dengar bareng</span> — listening party yang sinkron, antrean kolaboratif.</li>
-                <li><span className="font-medium text-on">DJ konteks</span> — playlist dari mood dan aktivitas, alasannya kelihatan.</li>
-              </ul>
-              <p className="mt-4 text-[13px] leading-relaxed text-on-variant">Hasil brainstorm para bot di Discord. Dibangun setelah base ini disetujui.</p>
-              <p className="mt-2 text-[13px] leading-relaxed text-on-variant">Catatan: preview ini kerangka aplikasi — semua data contoh, belum ada musik beneran.</p>
-            </div>
-          </div>
-        )}
-      </main>
-
-      {!playerOpen && (
-        <div className="fixed inset-x-0 bottom-[72px] mx-auto w-full max-w-[430px] px-3">
-          <div className="overflow-hidden rounded-3xl bg-sec-container shadow-xl">
-            <button onClick={() => setPlayerOpen(true)} className="flex min-h-[60px] w-full items-center gap-3 px-3 py-2.5 text-left" aria-label="Buka pemutar">
-              <Cover hue={current.hue} title={current.title} size={44} radius={10} />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium">{current.title}</span>
-                <span className="block truncate text-[13px] text-on-variant">{current.artist}</span>
-              </span>
-              <span
-                role="button"
-                aria-label={playing ? 'Jeda' : 'Putar'}
-                onClick={(e) => { e.stopPropagation(); setPlaying(!playing); }}
-                className="flex h-12 w-12 items-center justify-center rounded-full bg-[var(--accent)] text-[#0f172a]"
-              >
-                <Icon name={playing ? 'pause' : 'play'} size={21} />
-              </span>
-            </button>
-            <div className="h-[3px] bg-black/25">
-              <div className="h-full bg-[var(--accent)] transition-[width] duration-500" style={{ width: `${progress}%` }} />
+              <div className="h-[2px] bg-white/10">
+                <div className="h-full bg-white/80 transition-[width] duration-300" style={{ width: `${progress}%` }} />
+              </div>
             </div>
           </div>
         </div>
       )}
 
-      <nav className="safe-bottom fixed inset-x-0 bottom-0 mx-auto flex w-full max-w-[430px] items-center justify-around bg-surface px-2 py-1.5">
-        {navBtn('home', 'home', 'Beranda')}
-        {navBtn('search', 'search', 'Cari')}
-        {navBtn('library', 'library', 'Pustaka')}
-        {navBtn('profile', 'user', 'Profil')}
-      </nav>
-
-      {playerOpen && (
-        <div className="fixed inset-0 z-20 mx-auto flex w-full max-w-[430px] flex-col bg-bg px-6 pb-8 pt-6">
-          <div className="flex items-center justify-between">
-            <button onClick={() => setPlayerOpen(false)} aria-label="Tutup pemutar" className="flex h-11 w-11 items-center justify-center text-on-variant">
-              <Icon name="chevron" size={24} />
+      {/* ---------- NOW PLAYING ---------- */}
+      {view === 'player' && (
+        <div className="absolute inset-0 z-20 flex flex-col px-6 pb-7 pt-5" style={{ background: 'linear-gradient(180deg, #1e1e1e 0%, #141414 45%, #0f0f0f 100%)' }}>
+          <header className="relative flex items-center gap-2">
+            <button onClick={() => { setView(playerFrom); setMenu(null); }} aria-label="Kembali" className="flex h-11 w-11 shrink-0 items-center justify-center text-neutral-300 transition-transform active:scale-90">
+              <Icon name="chevLeft" size={22} />
             </button>
-            <p className="text-sm text-on-variant">Sedang memutar · contoh</p>
-            <span className="w-11" />
-          </div>
-
-          <div className="mt-8 flex justify-center">
-            <div className={`relative rounded-full shadow-2xl ${playing ? 'disc-spinning' : ''}`} style={{ width: 264, height: 264, background: coverGradient(current.hue) }}>
-              <div className="absolute inset-[38%] rounded-full bg-bg shadow-inner" />
-              <div className="absolute inset-0 flex items-center justify-center font-display text-6xl text-white/90">{current.title.charAt(0)}</div>
-            </div>
-          </div>
-
-          <div className="mt-8 flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h2 className="truncate font-display text-[22px] leading-tight">{current.title}</h2>
-              <p className="mt-0.5 truncate text-on-variant">{current.artist} · {current.album}</p>
-            </div>
-            <button
-              onClick={() => setLiked({ ...liked, [current.id]: !liked[current.id] })}
-              aria-label={liked[current.id] ? 'Batal sukai' : 'Sukai'}
-              className={`flex h-12 w-12 shrink-0 items-center justify-center transition-colors duration-200 ${liked[current.id] ? 'text-accent' : 'text-on-variant'}`}
-            >
-              <Icon name="heart" size={24} />
+            <p className="min-w-0 flex-1 truncate text-center text-[11px] font-medium uppercase tracking-[0.2em] text-neutral-400">{current.album}</p>
+            <button onClick={() => setMenu(menu?.kind === 'player' ? null : { kind: 'player' })} aria-label="Menu pemutar" className="flex h-11 w-11 shrink-0 items-center justify-center text-neutral-300 transition-transform active:scale-90">
+              <Icon name="dotsV" size={20} />
             </button>
+            {menu?.kind === 'player' && (
+              <MenuCard className="absolute right-0 top-12">
+                <MenuItem label="Lihat album" onClick={() => { const a = albums.find((x) => x.title === current.album); if (a) openAlbum(a.id); }} />
+                <MenuItem label={liked[current.id] ? 'Batal sukai' : 'Sukai'} onClick={() => { toggleLike(current.id); setMenu(null); }} />
+                <MenuItem label={showLyrics ? 'Sembunyikan lirik' : 'Lirik & chord'} onClick={() => { setShowLyrics(!showLyrics); setMenu(null); }} />
+              </MenuCard>
+            )}
+          </header>
+
+          <div className="mt-5 flex justify-center">
+            <Artwork hue={current.hue} title={current.title} size={Math.min(320, 340)} radius={22} big />
           </div>
 
-          <div className="no-scrollbar mt-5 flex-1 space-y-3 overflow-y-auto rounded-3xl bg-surface p-5">
-            {lyrics.map((l, i) => (
-              <div key={i} className={`transition-opacity duration-300 ${i === activeLyric ? '' : 'opacity-40'}`}>
-                {l.chord && <p className="text-[12px] font-semibold tracking-wide text-accent">{l.chord}</p>}
-                <p className={`text-[15px] leading-snug ${i === activeLyric ? 'font-semibold' : ''}`}>{l.text}</p>
-              </div>
-            ))}
-            <p className="pt-1 text-[12px] leading-relaxed text-on-variant">Lirik dan chord contoh — baris aktif mengikuti progres putar.</p>
+          <div className="mt-7 text-center">
+            <h2 className="truncate text-[22px] font-semibold leading-tight text-white">{current.title}</h2>
+            <p className="mt-1 truncate text-[14px] text-neutral-400">{current.artist}</p>
           </div>
 
-          <div className="mt-5">
-            <input
-              type="range"
-              min={0}
-              max={current.seconds}
-              value={pos}
-              onChange={(e) => setPos(Number(e.target.value))}
-              className="w-full accent-[var(--accent)]"
-              aria-label="Progres lagu"
-            />
-            <div className="flex justify-between text-[12px] text-on-variant">
+          <div className="mt-4">
+            <SeekBar value={pos} max={current.seconds} onSeek={(s) => setPos(s)} />
+            <div className="flex justify-between text-[11.5px] tabular-nums text-neutral-500">
               <span>{fmt(pos)}</span>
-              <span>{current.duration}</span>
-            </div>
-            <div className="mt-1 flex items-center justify-center gap-6">
-              <button className="flex h-11 w-11 items-center justify-center text-on-variant" aria-label="Acak">
-                <Icon name="shuffle" size={21} />
-              </button>
-              <button className="flex h-11 w-11 items-center justify-center" aria-label="Sebelumnya" onClick={() => step(-1)}>
-                <Icon name="prev" size={26} />
-              </button>
-              <button
-                onClick={() => setPlaying(!playing)}
-                className="flex h-16 w-16 items-center justify-center rounded-full bg-[var(--accent)] text-[#0f172a] shadow-lg transition-transform duration-200 active:scale-95"
-                aria-label={playing ? 'Jeda' : 'Putar'}
-              >
-                <Icon name={playing ? 'pause' : 'play'} size={28} />
-              </button>
-              <button className="flex h-11 w-11 items-center justify-center" aria-label="Berikutnya" onClick={() => step(1)}>
-                <Icon name="next" size={26} />
-              </button>
-              <button className="flex h-11 w-11 items-center justify-center text-on-variant" aria-label="Ulangi">
-                <Icon name="repeat" size={21} />
-              </button>
+              <span>-{fmt(Math.max(0, current.seconds - pos))}</span>
             </div>
           </div>
+
+          <div className="mt-3 flex justify-center">
+            <ClickWheel
+              playing={playing}
+              shuffle={shuffle}
+              onToggle={() => setPlaying(!playing)}
+              onNext={() => step(1)}
+              onPrev={() => step(-1)}
+              onShuffle={() => setShuffle(!shuffle)}
+            />
+          </div>
+
+          <div className="mt-4 flex items-center justify-center gap-3">
+            <button
+              onClick={() => toggleLike(current.id)}
+              aria-label={liked[current.id] ? 'Batal sukai' : 'Sukai'}
+              className={`flex h-11 w-11 items-center justify-center rounded-full bg-white/5 transition-transform active:scale-90 ${liked[current.id] ? 'text-[var(--accent)]' : 'text-neutral-300'}`}
+            >
+              <Icon name="heart" size={19} />
+            </button>
+            <button
+              onClick={() => setShowLyrics(!showLyrics)}
+              aria-expanded={showLyrics}
+              className={`flex min-h-[44px] items-center rounded-full px-4 text-[13px] font-medium transition-colors ${showLyrics ? 'bg-white/10 text-white' : 'bg-white/5 text-neutral-300'}`}
+            >
+              Lirik & chord
+            </button>
+          </div>
+
+          {showLyrics && (
+            <div className="no-scrollbar mt-4 max-h-[180px] space-y-3 overflow-y-auto rounded-3xl bg-white/[0.04] p-5 ring-1 ring-white/5">
+              {lyrics.map((l, i) => (
+                <div key={i} className={`transition-opacity duration-300 ${i === activeLyric ? '' : 'opacity-40'}`}>
+                  {l.chord && <p className="text-[12px] font-semibold tracking-wide text-[var(--accent)]">{l.chord}</p>}
+                  <p className={`text-[15px] leading-snug text-neutral-100 ${i === activeLyric ? 'font-semibold' : ''}`}>{l.text}</p>
+                </div>
+              ))}
+              <p className="pt-1 text-[12px] leading-relaxed text-neutral-500">Lirik dan chord contoh — baris aktif mengikuti progres putar.</p>
+            </div>
+          )}
         </div>
       )}
     </div>

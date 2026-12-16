@@ -38,19 +38,29 @@ export interface LyricLine {
 }
 
 export const tracks: Track[] = [
+  /* Rumah Paling Jauh — Kala Senja (album unggulan, 8 track) */
   { id: 't1', title: 'Senja di Beranda', artist: 'Kala Senja', album: 'Rumah Paling Jauh', duration: '3:42', seconds: 222, hue: 24, genre: 'Indie', liked: true },
+  { id: 't13', title: 'Jendela Dapur', artist: 'Kala Senja', album: 'Rumah Paling Jauh', duration: '3:31', seconds: 211, hue: 18, genre: 'Indie' },
+  { id: 't6', title: 'Pulang Paling Sunyi', artist: 'Kala Senja', album: 'Rumah Paling Jauh', duration: '3:56', seconds: 236, hue: 340, genre: 'Indie' },
+  { id: 't14', title: 'Surat Tanpa Perangko', artist: 'Kala Senja', album: 'Rumah Paling Jauh', duration: '4:12', seconds: 252, hue: 28, genre: 'Indie' },
+  { id: 't9', title: 'Lampu Kuning', artist: 'Safira Ayu', album: 'Rumah Paling Jauh', duration: '3:48', seconds: 228, hue: 48, genre: 'Rock' },
+  { id: 't15', title: 'Pagar Bambu', artist: 'Kala Senja', album: 'Rumah Paling Jauh', duration: '2:48', seconds: 168, hue: 44, genre: 'Indie' },
+  { id: 't16', title: 'Kamar Sebelah', artist: 'Kala Senja', album: 'Rumah Paling Jauh', duration: '3:57', seconds: 237, hue: 350, genre: 'Indie' },
+  { id: 't17', title: 'Pulang, Akhirnya', artist: 'Kala Senja', album: 'Rumah Paling Jauh', duration: '4:44', seconds: 284, hue: 12, genre: 'Indie' },
+  /* Album lain */
   { id: 't2', title: 'Kereta Terakhir', artist: 'Nara Prameswari', album: 'Stasiun Kota', duration: '4:05', seconds: 245, hue: 210, genre: 'Pop' },
+  { id: 't8', title: 'Sinyal di Peron', artist: 'Nara Prameswari', album: 'Stasiun Kota', duration: '3:09', seconds: 189, hue: 130, genre: 'Pop' },
   { id: 't3', title: 'Hujan Bulan Juni', artist: 'Arunika', album: 'Musim yang Sama', duration: '3:18', seconds: 198, hue: 160, genre: 'Akustik', liked: true },
+  { id: 't11', title: 'Kaca Jendela', artist: 'Arunika', album: 'Musim yang Sama', duration: '4:27', seconds: 267, hue: 96, genre: 'Akustik' },
   { id: 't4', title: 'Kopi Pahit', artist: 'Dimas & Kawan Lama', album: 'Warung Pojok', duration: '2:57', seconds: 177, hue: 36, genre: 'Jazz' },
   { id: 't5', title: 'Langit Tanpa Alamat', artist: 'Sekala', album: 'Orbit Rendah', duration: '4:31', seconds: 271, hue: 262, genre: 'Lo-fi' },
-  { id: 't6', title: 'Pulang Paling Sunyi', artist: 'Kala Senja', album: 'Rumah Paling Jauh', duration: '3:56', seconds: 236, hue: 340, genre: 'Indie' },
-  { id: 't7', title: 'Dua Kursi Kosong', artist: 'Maharani', album: 'Ruang Tunggu', duration: '3:24', seconds: 204, hue: 190, genre: 'R&B' },
-  { id: 't8', title: 'Sinyal di Peron', artist: 'Nara Prameswari', album: 'Stasiun Kota', duration: '3:09', seconds: 189, hue: 130, genre: 'Pop' },
-  { id: 't9', title: 'Lampu Kuning', artist: 'Safira Ayu', album: 'Rumah Paling Jauh', duration: '3:48', seconds: 228, hue: 48, genre: 'Rock' },
   { id: 't10', title: 'Sunyi yang Ramai', artist: 'Orkes Malam', album: 'Orbit Rendah', duration: '5:11', seconds: 311, hue: 300, genre: 'Jazz', liked: true },
-  { id: 't11', title: 'Kaca Jendela', artist: 'Arunika', album: 'Musim yang Sama', duration: '4:27', seconds: 267, hue: 96, genre: 'Akustik' },
+  { id: 't7', title: 'Dua Kursi Kosong', artist: 'Maharani', album: 'Ruang Tunggu', duration: '3:24', seconds: 204, hue: 190, genre: 'R&B' },
   { id: 't12', title: 'Nadi', artist: 'Maharani', album: 'Ruang Tunggu', duration: '3:40', seconds: 220, hue: 220, genre: 'R&B' },
 ]
+
+/** Tracklist sebuah album, urut sesuai data. */
+export const albumTracks = (albumTitle: string): Track[] => tracks.filter((t) => t.album === albumTitle)
 
 export const albums: Album[] = [
   { id: 'a1', title: 'Rumah Paling Jauh', artist: 'Kala Senja', hue: 24, year: 2026, trackCount: 8 },
